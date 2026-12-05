@@ -45,6 +45,7 @@ subscription — every frame stays on your network.
 - [Roadmap](#roadmap)
 - [Contributing](#contributing)
 - [License](#license)
+- [Further documentation](docs/README.md)
 
 ---
 
@@ -189,30 +190,50 @@ settings* restores the defaults.
 
 ## Architecture
 
+Everything runs inside one foreground service on the phone.
+
 ```mermaid
-flowchart LR
-    CAM[Camera2 + OpenGL surface] --> ENC[Hardware encoder<br/>H.264 / H.265 / AV1]
-    CAM --> SNAP[JPEG snapshot loop<br/>throttled when idle]
-
-    ENC --> RTSP[RTSP server<br/>:8554]
-    SNAP --> WEB[Web server<br/>:8080]
-    SNAP --> DET
-
-    subgraph DET [Detection pipeline]
-        MOT[Motion detector<br/>luma differencing]
-        OBJ[MediaPipe object detector<br/>person / animal]
-    end
-
-    DET --> STORE[(Event store<br/>JSON + snapshots)]
+flowchart TD
+    CAM["Camera2"] --> GL["OpenGL pipeline<br/>rotation · flip · timestamp overlay"]
+    MIC["Microphone<br/>(optional)"] --> AAC["AAC audio encoder"]
+    GL --> VENC["Hardware video encoder<br/>H.264 · H.265 · AV1"]
+    GL --> SNAP["JPEG snapshot loop<br/>slows down when idle"]
+    VENC --> RTSP["RTSP server<br/>port 8554"]
+    AAC --> RTSP
+    SNAP --> DET["Detection<br/>motion · person · animal"]
+    DET --> STORE[("Event store<br/>JSON + snapshots")]
+    DET --> CAP["Gemini Nano caption<br/>(supported devices)"]
+    CAP -. adds caption .-> STORE
+    SNAP --> WEB["Web server · port 8080<br/>dashboard · HTTP API"]
     STORE --> WEB
-
-    RTSP --> NVR[VLC / OBS / Frigate / NVR]
-    WEB --> BROWSER[Browser dashboard]
+    AQ["Adaptive quality<br/>heat · battery"] -. bitrate .-> VENC
+    RTSP --> NVR["VLC · OBS · Frigate · NVR"]
+    WEB --> BROWSER["Browser · scripts"]
 ```
 
-The RTSP stream comes straight off the hardware encoder. The dashboard, the detection
-pipeline and event snapshots share one JPEG capture loop, which idles when nobody is
-watching and detection is off.
+The RTSP stream comes straight off the hardware encoder. The dashboard, detection and
+event snapshots share one JPEG capture loop, taken from the same OpenGL pipeline, so
+snapshots show the same rotation, flip and overlay as the stream. The loop slows down
+when nobody is watching and detection is off.
+
+### How settings flow
+
+The app, the dashboard and the HTTP API all change settings through the same function in
+the service, and the app re-reads saved settings whenever they change, so the three
+never disagree.
+
+```mermaid
+flowchart TD
+    APP["App screen"] -- "Intent" --> SVC
+    DASH["Web dashboard"] -- "/action/set-setting" --> SVC
+    API["Scripts · NVR"] -- "HTTP API" --> SVC
+    SVC["Service<br/>applySetting()"] --> PREFS[("Saved settings")]
+    PREFS -- "change listener" --> APP
+    SVC --> LIVE["Applied live<br/>most settings"]
+    SVC --> RESTART["Stream restart<br/>encoder settings only"]
+```
+
+More diagrams, the threading model and a full code review are in [`docs/`](docs/README.md).
 
 | Component | File |
 |---|---|

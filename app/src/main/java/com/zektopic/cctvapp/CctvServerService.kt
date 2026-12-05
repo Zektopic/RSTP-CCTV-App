@@ -1399,8 +1399,6 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
 
     private fun updateNightModeSensor() {
         sensorManager?.unregisterListener(lightSensorListener)
-        adaptiveHandler.removeCallbacks(adaptiveRunnable)
-        stopThermalMonitoring()
         if (nightModeEnabled && lightSensor != null) {
             sensorManager?.registerListener(
                 lightSensorListener,
@@ -1436,6 +1434,12 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         snapshotHandler.removeCallbacks(snapshotRunnable)
         retentionHandler.removeCallbacks(retentionRunnable)
         timestampHandler.removeCallbacks(timestampRunnable)
+        // Adaptive-quality teardown. These two lines used to sit in
+        // updateNightModeSensor(), which runs a second after every start Intent, so
+        // the thermal listener and the periodic re-check were switched off almost as
+        // soon as the service started -- and never removed when it was destroyed.
+        adaptiveHandler.removeCallbacks(adaptiveRunnable)
+        stopThermalMonitoring()
         detectionExecutor.shutdownNow()
         captionExecutor.shutdownNow()
         eventCaptioner?.close()
