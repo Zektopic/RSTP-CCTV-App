@@ -277,7 +277,8 @@ encrypted repository secrets. The old key is still readable in the public git hi
 cannot be withdrawn, which is why replacing it was the only fix.
 
 **Which builds are affected.** Every release published before 1.1.0 is signed with a
-different key from 1.1.0, so all of them need the uninstall:
+different key from 1.1.0, so all of them need the uninstall. Those 20 releases were
+removed from GitHub in December 2026 so they can't be installed by mistake:
 
 | Releases | Signed with |
 |---|---|
@@ -288,6 +289,17 @@ different key from 1.1.0, so all of them need the uninstall:
 Only download the app from this repository's
 [Releases](https://github.com/Zektopic/RSTP-CCTV-App/releases) page, and treat any copy of
 a pre-1.1.0 build from anywhere else as untrusted.
+
+**Verifying an APK.** Releases from 1.1.0 on are signed by
+`CN=Zektopic, OU=RSTP-CCTV-App, O=Zektopic, C=LK`, with this SHA-256 certificate
+fingerprint:
+
+```text
+49:31:44:21:08:F4:68:6A:F1:1D:47:DC:65:00:6B:81:4C:24:82:E4:A4:D9:4A:C0:7A:01:27:EF:0E:05:7C:40
+```
+
+Check it with `apksigner verify --print-certs app-release.apk`, from the Android SDK
+build tools.
 
 ### Reporting a vulnerability
 
