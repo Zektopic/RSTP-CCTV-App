@@ -1,21 +1,27 @@
 <div align="center">
 
-<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" width="120" alt="RTSP CCTV App icon"/>
+<img src="docs/logo.png" width="128" alt="RTSP CCTV logo"/>
 
-# RTSP CCTV App
+# RTSP CCTV
 
-**Turn any spare Android phone into a real security camera.**
+**Turn a spare Android phone into a private, standards-based security camera.**
 
-Runs an RTSP server and a web dashboard on your device, streams to VLC, OBS, Frigate,
-Home Assistant or any NVR, and records motion events locally — no cloud, no account,
-no subscription.
+An RTSP server, a web dashboard and on-device motion and person detection in one app.
+Works with VLC, OBS, Frigate, Home Assistant and any NVR. No cloud, no account, no
+subscription — every frame stays on your network.
 
 [![CI](https://github.com/Zektopic/RSTP-CCTV-App/actions/workflows/ci.yml/badge.svg)](https://github.com/Zektopic/RSTP-CCTV-App/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Zektopic/RSTP-CCTV-App?sort=semver)](https://github.com/Zektopic/RSTP-CCTV-App/releases)
-[![Min SDK](https://img.shields.io/badge/minSdk-24-blue)](https://developer.android.com/about/versions/nougat)
-[![Target SDK](https://img.shields.io/badge/targetSdk-36-blue)](https://developer.android.com/about/versions/16)
+[![Release](https://img.shields.io/github/v/release/Zektopic/RSTP-CCTV-App?sort=semver)](https://github.com/Zektopic/RSTP-CCTV-App/releases/latest)
+[![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)](#requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.x-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+[**Download**](https://github.com/Zektopic/RSTP-CCTV-App/releases/latest) ·
+[Quick start](#quick-start) ·
+[Configuration](#configuration) ·
+[HTTP API](#http-api) ·
+[Security](#security) ·
+[Build](#building-from-source)
 
 </div>
 
@@ -23,15 +29,17 @@ no subscription.
 
 ## Contents
 
-- [Why](#why)
+- [Overview](#overview)
 - [Features](#features)
-- [How it works](#how-it-works)
+- [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Connecting a client](#connecting-a-client)
+- [Configuration](#configuration)
+- [Architecture](#architecture)
 - [Security](#security)
 - [HTTP API](#http-api)
 - [Permissions](#permissions)
-- [Object detection setup](#object-detection-setup)
+- [Object detection](#object-detection)
 - [Building from source](#building-from-source)
 - [Troubleshooting](#troubleshooting)
 - [Roadmap](#roadmap)
@@ -40,46 +48,146 @@ no subscription.
 
 ---
 
-## Why
+## Overview
 
-An old phone already has everything a security camera needs: a decent sensor, a
-hardware H.264/H.265 encoder, Wi-Fi, a battery that doubles as a UPS, and a torch for
-night use. This app turns that hardware into a standards-compliant RTSP source that any
-NVR can consume, and keeps every frame on your own network.
+An old phone already has what a security camera needs: a good sensor, a hardware
+H.264/H.265 encoder, Wi-Fi, a battery that works as a UPS, and a torch for the night.
+RTSP CCTV turns that hardware into a camera that any NVR can record, and adds a
+browser dashboard and on-device detection on top.
+
+Everything runs locally in one foreground service. The app sends nothing to the
+internet.
 
 ---
 
 ## Features
 
-### Streaming
-- **RTSP server** on port `8554`, low latency over Wi-Fi
-- **Hardware-accelerated codecs** — H.264, H.265 (HEVC), AV1, with automatic fallback to
-  H.264 when the selected codec cannot be prepared
-- **Resolutions** from 640×480 up to the camera's maximum (capped at 4K to stay within
-  encoder limits), with bitrate scaled to the resolution
-- **Optional audio** — off by default, so the app does not claim the microphone unless
-  you ask it to
-- **Background operation** via a foreground service; keeps streaming with the screen off
-- **Front/back camera switching**, from the app, the dashboard, or the API
+**Streaming**
+- RTSP server on port `8554` with low latency over Wi-Fi
+- Hardware-accelerated **H.264, H.265 (HEVC) and AV1**, falling back to H.264 when the
+  device can't prepare the chosen codec
+- Resolutions from 640×480 up to the camera's maximum (capped at 4K), with the bitrate
+  scaled to match
+- Optional microphone audio, off by default
+- Keeps streaming in the background and with the screen off
 
-### Monitoring
-- **Web dashboard** on port `8080` — live preview, every setting, battery and Wi-Fi status
-- **Motion detection** with adjustable sensitivity, running entirely on-device
-- **Person and animal detection** via MediaPipe Tasks, with a COCO model **bundled**, so
-  it works on a fresh install
-- **Event captions** describing each snapshot in plain language, generated on-device by
-  Gemini Nano *(only on hardware with AICore — silently absent everywhere else)*
-- **Event storage** with snapshots, a 72-hour retention window and a hard event cap
-- **Events browser** in-app, with thumbnails, and a Frigate-style JSON API
+**Camera**
+- Front and back camera switching from the app, the dashboard or the API
+- **Rotation** in 90° steps and **horizontal / vertical flip**, for example to fix a
+  mirrored front camera
+- Torch control, plus a **night mode** that turns the torch on from the ambient light
+  sensor
+- Timestamp and date overlay in any corner, in three sizes
 
-### Overlays and camera control
-- Timestamp and date overlay, positionable in any corner, three text sizes
-- Torch control, plus a **night mode** that switches the torch on automatically using the
-  ambient light sensor
+**Detection and events**
+- **Motion detection** with adjustable sensitivity and cooldown
+- **Person and animal detection** with MediaPipe Tasks; a COCO model is bundled
+- **Event captions** in plain language from Gemini Nano, on devices with AICore
+- Event store with snapshots, a 72-hour retention window and a hard event cap
+- In-app event browser and a Frigate-style JSON events API
+
+**Dashboard and control**
+- Web dashboard on port `8080`: live view, every setting, battery and Wi-Fi status
+- HTTP API for scripts and NVR integrations
+- **Adaptive quality** that lowers the bitrate when the phone gets hot or the battery runs
+  low
+- Advanced encoder and capture tuning, hidden until you ask for it
 
 ---
 
-## How it works
+## Requirements
+
+| | |
+|---|---|
+| **Android** | 7.0 (API 24) or newer; targets Android 16 (API 36) |
+| **Hardware** | A working camera. A hardware encoder is strongly recommended. |
+| **Network** | Phone and viewer on the same network, or connected through a VPN |
+| **Power** | Keep the phone on a charger; encoding video is a heavy, sustained load |
+
+---
+
+## Quick start
+
+1. **Install** the latest APK from
+   [Releases](https://github.com/Zektopic/RSTP-CCTV-App/releases/latest), or
+   [build it yourself](#building-from-source).
+2. **Grant permissions** on first launch: *Camera* and *Display over other apps*. The
+   second one keeps the camera surface alive in the background. *Notifications* and
+   *Microphone* are optional.
+3. **Note the dashboard password.** On first run the app generates a random password for
+   the web dashboard. It is shown under *Authentication* at any time.
+4. **Pick a resolution and codec**, and any overlays you want.
+5. **Turn on the server.** The app shows the RTSP and dashboard URLs.
+6. **Connect** from a client on the same network.
+
+> [!IMPORTANT]
+> **Upgrading from a release older than 1.1.0?** Uninstall it first. The signing key
+> changed in 1.1.0 (see [Security](#signing-key-rotation)), and Android refuses to update
+> an app across a key change.
+
+---
+
+## Connecting a client
+
+```text
+rtsp://<phone-ip>:8554/stream                 # RTSP authentication off (default)
+rtsp://<user>:<pass>@<phone-ip>:8554/stream   # RTSP authentication on
+http://<phone-ip>:8080                        # web dashboard
+```
+
+| Client | How |
+|---|---|
+| **VLC** | *Media → Open Network Stream*, then paste the RTSP URL |
+| **ffplay** | `ffplay -fflags nobuffer rtsp://<phone-ip>:8554/stream` |
+| **OBS** | Add a *Media Source*, untick *Local File*, paste the URL |
+| **Home Assistant** | *Generic Camera* integration, or `go2rtc` |
+| **Frigate** | Add the URL as an `ffmpeg` input, as below |
+
+```yaml
+# Frigate
+cameras:
+  phone:
+    ffmpeg:
+      inputs:
+        - path: rtsp://<user>:<pass>@<phone-ip>:8554/stream
+          roles: [detect, record]
+```
+
+---
+
+## Configuration
+
+Settings live in the app, and almost all of them are also on the web dashboard and in the
+[HTTP API](#http-api); the three stay in sync. Audio, motion sensitivity and the event
+cooldown are set in the app or through the API, and the start-up options in the app
+only. Most settings apply immediately; those that rebuild the encoder briefly restart
+the stream.
+
+| Setting | Applies | Notes |
+|---|---|---|
+| Codec, resolution, rotation | Restarts stream | |
+| Flip horizontally / vertically | Live | Covers the stream, snapshots and preview |
+| Audio | Restarts stream | Needs the microphone permission |
+| Timestamp and date overlay | Live | Position and size too |
+| Torch, night mode | Live | |
+| On-device preview | Live | |
+| Detection, sensitivity, cooldown | Live | |
+| Dashboard authentication | Live | |
+| RTSP credentials | Live | Applied to the RTSP server directly |
+| Adaptive quality | Live | Scales the bitrate on the fly |
+| Encoder type, bitrate, frame rate, keyframe interval | Restarts stream | Advanced |
+| Capture interval, analysis width, JPEG quality | Live | Advanced |
+
+### Advanced settings
+
+Encoder and capture tuning lives in a hidden **Advanced** section, because some values
+can stop the stream on hardware that won't honour them. To reveal it, **tap the version
+row seven times**, the same gesture Android uses for developer options. *Reset advanced
+settings* restores the defaults.
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -102,132 +210,88 @@ flowchart LR
     WEB --> BROWSER[Browser dashboard]
 ```
 
-Everything runs inside one foreground service. The RTSP stream comes straight off the
-hardware encoder; the dashboard, the detection pipeline and the event snapshots all share
-a single JPEG capture loop, which idles automatically when nothing is watching and
-detection is off.
+The RTSP stream comes straight off the hardware encoder. The dashboard, the detection
+pipeline and event snapshots share one JPEG capture loop, which idles when nobody is
+watching and detection is off.
 
 | Component | File |
 |---|---|
-| Foreground service, camera, stream lifecycle | `CctvServerService.kt` |
-| HTTP server, dashboard, events API | `WebServer.kt` |
-| Authentication, CSRF and HTML escaping | `WebAuth.kt` |
+| Foreground service, camera and stream lifecycle | `CctvServerService.kt` |
+| HTTP server, dashboard and events API | `WebServer.kt` |
+| Authentication, CSRF protection and HTML escaping | `WebAuth.kt` |
 | Motion detection | `MotionDetector.kt` |
 | Object detection | `LiteRtObjectDetector.kt` |
 | Event captions (Gemini Nano) | `EventCaptioner.kt` |
 | Event persistence and retention | `EventStore.kt` |
+| Encoder and capture tuning, adaptive quality | `EncoderProfile.kt`, `CaptureProfile.kt`, `AdaptiveQuality.kt` |
+| Picture flip | `StreamFlip.kt` |
 | Settings | `AppPreferences.kt` |
-
----
-
-## Quick start
-
-1. **Install** the APK from [Releases](https://github.com/Zektopic/RSTP-CCTV-App/releases),
-   or [build it yourself](#building-from-source).
-2. **Grant permissions** on first launch — Camera, and *Display over other apps*
-   (required to keep the camera surface alive in the background). Notifications and
-   Microphone are optional.
-3. **Note the generated dashboard password.** On first run the app creates a random
-   password for the web dashboard and shows it to you once. It is also visible any time
-   under *Authentication*.
-4. **Configure** resolution, codec and any overlays you want.
-5. **Toggle the server on.** The app shows the RTSP and dashboard URLs.
-6. **Connect** from any client on the same network.
-
-> [!TIP]
-> Leave the phone plugged in. Encoding video continuously is a heavy, sustained load and
-> will drain a battery in a few hours.
-
----
-
-## Connecting a client
-
-```
-rtsp://<phone-ip>:8554/stream                 # no authentication
-rtsp://<user>:<pass>@<phone-ip>:8554/stream   # with authentication enabled
-```
-
-| Client | How |
-|---|---|
-| **VLC** | Media → Open Network Stream → paste the RTSP URL |
-| **ffplay** | `ffplay -fflags nobuffer rtsp://<phone-ip>:8554/stream` |
-| **OBS** | Add a *Media Source*, uncheck *Local File*, paste the URL |
-| **Home Assistant** | Generic Camera integration, or `go2rtc` |
-| **Frigate** | Add as an `ffmpeg` input under `cameras:` |
-
-The web dashboard lives at `http://<phone-ip>:8080`.
 
 ---
 
 ## Security
 
-This app puts a camera on your network. The defaults are chosen accordingly.
-
-### What is protected
+This app puts a camera on your network, and its defaults reflect that.
 
 | Control | Default | Notes |
 |---|---|---|
-| Web dashboard authentication | **On** | HTTP Basic. A strong password is generated on first run. |
-| RTSP authentication | Off | Enable under *Authentication*; applies to the RTSP stream. |
-| Cross-origin requests | **Rejected** | Stops a website you visit from driving the camera over your LAN. |
-| Credentials in cloud backup | **Excluded** | Preferences and snapshots are excluded from Auto Backup and device transfer. |
-| Audio capture | **Off** | The microphone is only claimed when you enable it. |
-| Start on boot | **Off** | Opt-in. |
-| Start when app opens | **Off** | Opt-in. Opening the app no longer starts streaming by itself. |
+| Dashboard authentication | **On** | HTTP Basic, with a strong password generated on first run |
+| RTSP authentication | Off | Enable under *Authentication* |
+| Cross-origin requests | **Rejected** | A website you visit can't drive the camera over your LAN |
+| Cloud backup of credentials | **Excluded** | Preferences and snapshots are left out of Auto Backup and device transfer |
+| Microphone | **Off** | Only claimed when you turn audio on |
+| Start on boot | **Off** | Opt-in |
+| Start when the app opens | **Off** | Opt-in |
 
-### What you should still do
-
-> [!IMPORTANT]
-> - **Never port-forward this app to the internet.** Both servers speak plaintext — RTSP
->   and HTTP, no TLS. Use a VPN (WireGuard, Tailscale) to reach it from outside.
-> - **Keep dashboard authentication on** unless you are on a network you fully trust.
->   With it off, anyone who can reach port 8080 can watch the camera and change settings.
-> - **Use a dedicated IoT VLAN or guest network** if your router supports it.
+> [!WARNING]
+> - **Never port-forward this app to the internet.** RTSP and HTTP are both plaintext,
+>   with no TLS. Use a VPN such as WireGuard or Tailscale to reach the camera from outside.
+> - **Keep dashboard authentication on** unless you fully trust the network. Without it,
+>   anyone who can reach port 8080 can watch the camera and change its settings.
+> - **Put the phone on an IoT VLAN or guest network** if your router supports one.
 
 ### Signing key rotation
 
-> [!WARNING]
-> The release signing key used before version 1.1.0 was committed to this public
-> repository and **must be considered compromised**. It has been removed and replaced.
->
-> **If you installed a release built before 1.1.0, you must uninstall it before
-> installing a newer one.** Android refuses to update an app across a change of signing
-> key, so the install will otherwise fail with a signature mismatch. Your settings will
-> be lost; the RTSP and dashboard passwords need to be set again.
+The release signing key used before version 1.1.0 was committed to this public repository
+and must be treated as compromised. It has been removed and replaced. If you installed a
+release built before 1.1.0, uninstall it before installing a newer one; your settings and
+passwords will need to be set again.
 
 ### Reporting a vulnerability
 
-Please open a [security advisory](https://github.com/Zektopic/RSTP-CCTV-App/security/advisories/new)
+Please open a
+[private security advisory](https://github.com/Zektopic/RSTP-CCTV-App/security/advisories/new)
 rather than a public issue.
 
 ---
 
 ## HTTP API
 
-Base URL `http://<phone-ip>:8080`.
+Base URL: `http://<phone-ip>:8080`.
 
-**Authentication.** When the dashboard is secured (the default), every endpoint requires
-HTTP Basic credentials and returns `401` with a `WWW-Authenticate` header otherwise.
+- **Authentication.** With the dashboard secured (the default), every endpoint needs HTTP
+  Basic credentials and returns `401` without them.
+- **Methods.** State-changing endpoints accept `POST` (preferred) and `GET` (kept for
+  existing scripts and NVR integrations).
+- **Origin checks.** Requests with a cross-origin `Origin` header get `403`.
 
 ```bash
 curl -u admin:<password> http://192.168.1.50:8080/status
+curl -u admin:<password> -X POST \
+  "http://192.168.1.50:8080/action/set-setting?key=flip_horizontal&value=true"
 ```
-
-**Verbs.** State-changing endpoints accept `POST` (preferred) and `GET` (kept for
-compatibility with existing scripts and NVR integrations). Requests carrying a
-cross-origin `Origin` header are rejected with `403`.
 
 ### Read
 
 | Endpoint | Returns |
 |---|---|
 | `GET /` | The dashboard |
-| `GET /shot.jpg` | Current JPEG snapshot |
-| `GET /status` | JSON status: streaming state, codec, resolution, every setting, battery, Wi-Fi |
-| `GET /events?since=<epoch_ms>&limit=<n>` | Stored events, newest first. `limit` defaults to 100, capped at 500 |
-| `GET /events/<id>` | A single event |
+| `GET /shot.jpg` | The current JPEG snapshot |
+| `GET /status` | JSON: streaming state, codec, resolution, every setting, battery, Wi-Fi |
+| `GET /events?since=<epoch_ms>&limit=<n>` | Stored events, newest first. `limit` defaults to 100, maximum 500 |
+| `GET /events/<id>` | One event |
 | `GET /events/<id>/snapshot.jpg` | That event's snapshot |
-| `GET /events/<id>/clip.mp4` | Reserved — clip recording is not implemented yet |
+| `GET /events/<id>/clip.mp4` | Reserved; clip recording is not implemented yet |
 
 ### Write
 
@@ -237,36 +301,49 @@ cross-origin `Origin` header are rejected with `403`.
 | `POST /action/switch-camera` | — |
 | `POST /action/set-codec` | `codec=H264\|H265\|AV1` |
 | `POST /action/set-resolution` | `w=<int>&h=<int>` (`0x0` = camera maximum) |
-| `POST /action/set-setting` | `key=<key>&value=<value>` |
+| `POST /action/set-setting` | `key=<key>&value=<value>`, keys below |
 | `POST /action/set-auth` | `enabled=<bool>&username=<s>&password=<s>` |
 | `POST /action/create-test-event` | — |
 
 <details>
 <summary><b>Keys accepted by <code>/action/set-setting</code></b></summary>
 
-| Key | Type | Meaning |
+Out-of-range numbers are clamped to the nearest allowed value.
+
+| Key | Value | Meaning |
 |---|---|---|
-| `camera_rotation` | `0` \| `90` \| `180` \| `270` | Clockwise rotation of the encoded stream |
-| `show_timestamp` | bool | Timestamp overlay |
+| `camera_rotation` | `0` \| `90` \| `180` \| `270` | Clockwise rotation of the stream |
+| `flip_horizontal` | bool | Mirror left and right, e.g. for a mirrored front camera |
+| `flip_vertical` | bool | Mirror top and bottom |
+| `show_timestamp` | bool | Time overlay |
 | `show_date` | bool | Date overlay |
 | `timestamp_position` | `Top Left` \| `Top Right` \| `Bottom Left` \| `Bottom Right` | Overlay corner |
 | `timestamp_size` | `Small` \| `Medium` \| `Large` | Overlay text size |
 | `flashlight_enabled` | bool | Torch |
-| `night_mode_enabled` | bool | Automatic torch by ambient light |
-| `force_software` | bool | Prefer the software encoder |
+| `night_mode_enabled` | bool | Torch driven by the ambient light sensor |
 | `show_preview` | bool | On-device preview overlay |
-| `audio_enabled` | bool | Include microphone audio in the stream |
+| `audio_enabled` | bool | Microphone audio in the stream |
 | `web_auth_enabled` | bool | Require authentication on port 8080 |
 | `detection_enabled` | bool | Detection master switch |
 | `motion_detection_enabled` | bool | Motion detection |
-| `object_detection_enabled` | bool | Person/animal detection |
-| `motion_sensitivity` | int 1–10 | Higher triggers on smaller changes |
-| `detection_cooldown_seconds` | int 1–600 | Minimum gap between events of one type |
+| `object_detection_enabled` | bool | Person and animal detection |
+| `motion_sensitivity` | `1`–`10` | Higher triggers on smaller changes |
+| `detection_cooldown_seconds` | `1`–`600` | Minimum gap between two events of one type |
+| `adaptive_quality_enabled` | bool | Lower the bitrate when hot or on low battery |
+| `encoder_implementation` | `auto` \| `hardware` \| `software` \| `cbr` | Encoder choice; `cbr` prefers constant bitrate |
+| `bitrate_kbps` | `0` or `200`–`40000` | Pinned bitrate; `0` picks one from resolution, frame rate and codec |
+| `video_fps` | `5`–`60` | Frame rate |
+| `keyframe_interval_seconds` | `1`–`10` | Keyframe interval |
+| `active_snapshot_interval_ms` | `200`–`5000` | Capture interval while someone is watching or detection is on |
+| `idle_snapshot_interval_ms` | `1000`–`30000` | Capture interval when idle |
+| `analysis_width` | `240`–`1280` | Width of the frames detection runs on |
+| `snapshot_jpeg_quality` | `20`–`95` | JPEG quality of snapshots |
+| `force_software` | bool | Legacy; prefer `encoder_implementation` |
 
 </details>
 
 <details>
-<summary><b>Example event response</b></summary>
+<summary><b>Example <code>/events</code> response</b></summary>
 
 ```json
 {
@@ -295,58 +372,62 @@ cross-origin `Origin` header are rejected with `403`.
 
 | Permission | Required | Why |
 |---|---|---|
-| `CAMERA` | **Yes** | Capturing video. Without it the server will not start. |
-| `SYSTEM_ALERT_WINDOW` | **Yes** | The camera renders into an off-screen overlay surface, which is what keeps encoding alive when the app is not in the foreground. |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Yes | Running the local RTSP and HTTP servers, and reporting the device IP. |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CAMERA` | Yes | Long-running capture. |
-| `RECORD_AUDIO`, `FOREGROUND_SERVICE_MICROPHONE` | Only with audio on | Audio is opt-in; the microphone type is only claimed when you enable it. |
-| `POST_NOTIFICATIONS` | Recommended | Android 13+. Without it the service notification is suppressed and you lose the visible indicator that the camera is live. |
-| `RECEIVE_BOOT_COMPLETED` | Only with start-on-boot | Restarting after a reboot. |
-| `ACCESS_WIFI_STATE` | Optional | Wi-Fi signal readout on the dashboard. |
+| `CAMERA` | **Yes** | Capturing video; the server won't start without it |
+| `SYSTEM_ALERT_WINDOW` | **Yes** | The camera renders into an off-screen overlay surface, which keeps encoding alive in the background |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Yes | Running the local RTSP and HTTP servers and showing the device IP |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CAMERA` | Yes | Long-running capture |
+| `RECORD_AUDIO`, `FOREGROUND_SERVICE_MICROPHONE` | With audio on | The microphone is only claimed when you enable audio |
+| `POST_NOTIFICATIONS` | Recommended | Android 13+; without it you lose the notification showing the camera is live |
+| `RECEIVE_BOOT_COMPLETED` | With start-on-boot | Restarting after a reboot |
+| `ACCESS_WIFI_STATE` | Optional | Wi-Fi signal on the dashboard |
 
-No internet permission is used to send data anywhere. Nothing leaves your network.
+The network permissions serve your local network only. Nothing is sent anywhere else.
 
 ---
 
-## Object detection setup
+## Object detection
 
-**Nothing to do — a model is bundled.** Motion detection and person/animal detection both
-work on a fresh install.
+**No setup needed.** Motion detection and person/animal detection both work on a fresh
+install.
 
-The bundled model is [EfficientDet-Lite0](https://ai.google.dev/edge/mediapipe/solutions/vision/object_detector)
-(float32, COCO classes, ~13.8 MB), published by Google for MediaPipe Tasks under
-Apache-2.0. Full attribution is in `app/src/main/assets/DETECT_MODEL_README.txt`.
+The bundled model is
+[EfficientDet-Lite0](https://ai.google.dev/edge/mediapipe/solutions/vision/object_detector)
+(float32, COCO classes, about 13.8 MB), published by Google for MediaPipe Tasks under
+Apache-2.0. Attribution is in `app/src/main/assets/DETECT_MODEL_README.txt`.
 
-To use a different model, drop it in as `app/src/main/assets/detect.tflite`, replacing the
-bundled one, then rebuild. It must carry **TFLite Metadata** — MediaPipe reads the labels
-from it, and a bare model will fail to load.
+To use another model, replace `app/src/main/assets/detect.tflite` and rebuild. The model
+must carry **TFLite Metadata**: MediaPipe reads the labels from it, and a bare model
+fails to load.
 
-The dashboard's *Model Status* row reports whether the model loaded. Recognised labels
-are `person`, `cat`, `dog`, `bird`, `horse`, `sheep` and `cow`; the detection threshold is
+The dashboard's *Model Status* row shows whether the model loaded. Recognised labels are
+`person`, `cat`, `dog`, `bird`, `horse`, `sheep` and `cow`, with a detection threshold of
 `0.45`.
 
 ---
 
 ## Building from source
 
-**Requirements:** JDK 21, Android SDK with API 36, Android Studio (Ladybug or newer) or
-the command line.
+**Requirements:** JDK 21 and the Android SDK with API 36. Android Studio (Ladybug or
+newer) or the command line both work.
 
 ```bash
 git clone https://github.com/Zektopic/RSTP-CCTV-App.git
 cd RSTP-CCTV-App
 
-./gradlew testDebugUnitTest    # 62 unit tests
+./gradlew testDebugUnitTest          # JVM unit tests
 ./gradlew lintDebug
-./gradlew assembleDebug        # app/build/outputs/apk/debug/
+./gradlew assembleDebug              # → app/build/outputs/apk/debug/
+./gradlew assembleDebugAndroidTest   # compiles the instrumented tests
 ```
 
-### Building a signed release
+These four tasks are exactly what CI runs on every pull request.
 
-The release keystore is **not** in this repository and never will be. Provide credentials
-one of two ways.
+### Signed release builds
 
-**Locally** — create `keystore.properties` in the repository root (it is git-ignored):
+The release keystore is not in this repository. Provide the credentials in one of two
+ways.
+
+**Locally:** create a git-ignored `keystore.properties` in the repository root:
 
 ```properties
 storeFile=/absolute/path/to/release.jks
@@ -355,94 +436,112 @@ keyAlias=release
 keyPassword=...
 ```
 
-**In CI** — set these repository secrets:
+**In CI:** set these repository secrets.
 
 | Secret | Contents |
 |---|---|
-| `RELEASE_KEYSTORE_BASE64` | `base64 -w0 release.jks` |
+| `RELEASE_KEYSTORE_BASE64` | Output of `base64 -w0 release.jks` |
 | `RELEASE_KEYSTORE_PASSWORD` | Keystore password |
 | `RELEASE_KEY_ALIAS` | Key alias |
 | `RELEASE_KEY_PASSWORD` | Key password |
 
-Without credentials the release build still succeeds and produces
-`app-release-unsigned.apk`, so forks and pull requests are never blocked on secrets.
+Without credentials the build still succeeds and produces `app-release-unsigned.apk`, so
+forks and pull requests never depend on secrets.
 
-Releases are published by pushing a `v*` tag or running the *Android Release* workflow
-manually — not on every commit to `master`.
+### Publishing a release
+
+Push a version tag, or run the *Android Release* workflow by hand:
+
+```bash
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+The workflow runs the unit tests, builds a signed APK and publishes a GitHub release with
+generated notes. `versionName` comes from the tag and `versionCode` from the workflow run
+number, so every release installs over the previous one.
 
 > [!NOTE]
-> Dependency versions are pinned in `gradle/libs.versions.toml`. Do not reintroduce
-> `master-SNAPSHOT` coordinates: a moving snapshot previously upgraded RootEncoder
-> underneath the project and broke a build whose CI had already passed.
+> Dependency versions are pinned in `gradle/libs.versions.toml`. Don't reintroduce
+> `master-SNAPSHOT` coordinates: a moving snapshot once upgraded RootEncoder underneath
+> the project and broke a build whose CI had already passed.
 
 ---
 
 ## Troubleshooting
 
 <details>
-<summary><b>The server will not start</b></summary>
+<summary><b>The server won't start</b></summary>
 
-Check that both Camera and *Display over other apps* are granted. The overlay permission
-is not a normal runtime permission — it has to be enabled from
-Settings → Apps → RTSP CCTV App → Display over other apps.
+Check that both *Camera* and *Display over other apps* are granted. The overlay
+permission isn't a normal runtime permission; enable it under
+*Settings → Apps → RTSP CCTV → Display over other apps*.
 </details>
 
 <details>
-<summary><b>The stream is black, or the client cannot connect</b></summary>
+<summary><b>The stream is black, or the client can't connect</b></summary>
 
-- Confirm the phone and the client are on the same network and the network is not using
-  AP isolation (common on guest Wi-Fi).
-- Try 640×480 with H.264 first — some devices cannot prepare H.265 or AV1 at high
-  resolutions, and the app falls back to H.264 when preparation fails.
-- Check the notification is present; if it is gone, the OS killed the service.
+- Make sure the phone and the client are on the same network, and that the network
+  doesn't use AP isolation (common on guest Wi-Fi).
+- Try 640×480 with H.264 first. Some devices can't prepare H.265 or AV1 at high
+  resolutions.
+- Check that the app's notification is still showing. If it's gone, Android stopped the
+  service.
 </details>
 
 <details>
-<summary><b>The dashboard asks for a password I do not have</b></summary>
+<summary><b>The picture is mirrored or upside down</b></summary>
 
-Open the app and look under *Authentication* — the generated username and password are
-shown there. You can also turn *Secure Web Dashboard* off, though that leaves the camera
+Front cameras often produce a mirrored image. Turn on *Flip horizontally* in the Video
+section or on the dashboard. Use *Rotation* for a phone mounted sideways or upside down,
+and *Flip vertically* for a picture that is mirrored top to bottom. Flips apply
+immediately, without restarting the stream.
+</details>
+
+<details>
+<summary><b>The dashboard asks for a password I don't have</b></summary>
+
+Open the app and look under *Authentication*; the generated username and password are
+shown there. You can also turn *Secure Web Dashboard* off, but that leaves the camera
 open to everyone on the network.
 </details>
 
 <details>
 <summary><b>Streaming stops when the screen turns off</b></summary>
 
-Aggressive OEM battery management — worst on Xiaomi/MIUI, Huawei, Oppo and Samsung.
-Disable battery optimisation for the app, and on Xiaomi also enable *Autostart*. See
-[dontkillmyapp.com](https://dontkillmyapp.com) for per-vendor steps.
+This is aggressive OEM battery management, worst on Xiaomi/MIUI, Huawei, Oppo and
+Samsung. Turn off battery optimisation for the app, and on Xiaomi also enable
+*Autostart*. [dontkillmyapp.com](https://dontkillmyapp.com) has steps for each vendor.
 </details>
 
 <details>
-<summary><b>Start-on-boot does not work</b></summary>
+<summary><b>Start on boot doesn't work</b></summary>
 
-Android 14+ blocks background components from starting a camera foreground service. The
-app detects this and posts a *tap to resume* notification instead of crashing. Some OEMs
-block autostart outright regardless of the setting.
+Android 14 and later block background components from starting a camera foreground
+service. The app detects this and posts a *tap to resume* notification instead of
+crashing. Some OEMs block autostart entirely, whatever the setting.
 </details>
 
 <details>
 <summary><b>Person detection stays unavailable</b></summary>
 
-`detect.tflite` is missing or lacks TFLite Metadata — see
-[object detection setup](#object-detection-setup). Motion
-detection is unaffected.
+`detect.tflite` is missing or has no TFLite Metadata; see
+[Object detection](#object-detection). Motion detection is unaffected.
 </details>
 
 ---
 
 ## Roadmap
 
-- [ ] Clip recording (`/events/<id>/clip.mp4` is reserved but not yet implemented)
-- [ ] HTTPS/TLS for the dashboard, so credentials are not sent in plaintext
-- [x] ~~Migrate to a 16 KB page-size-aligned detection build~~ — done: replaced
-      `tensorflow-lite-task-vision` (frozen at 0.4.4, `libtask_vision_jni.so` aligned to
-      4 KB) with MediaPipe Tasks, whose native is aligned to 16 KB
-- [ ] Enable R8 for release builds (needs keep rules for the reflection-heavy
-      MediaPipe and RootEncoder dependencies, plus an on-device verification pass)
-- [ ] ONVIF discovery so NVRs can find the camera automatically
+- [ ] Clip recording (`/events/<id>/clip.mp4` is reserved)
+- [ ] HTTPS for the dashboard, so credentials aren't sent in plaintext
+- [ ] R8 for release builds (needs keep rules for MediaPipe and RootEncoder, plus
+      on-device verification)
+- [ ] ONVIF discovery, so NVRs find the camera automatically
 - [ ] Continuous recording with a rolling buffer
-- [ ] Multi-camera management from one dashboard
+- [ ] Managing several cameras from one dashboard
+- [x] 16 KB page-size support: detection moved from `tensorflow-lite-task-vision` to
+      MediaPipe Tasks, whose native library is 16 KB aligned
 
 ---
 
@@ -450,26 +549,26 @@ detection is unaffected.
 
 Issues and pull requests are welcome.
 
-- Run `./gradlew testDebugUnitTest lintDebug` before opening a PR — CI runs both.
-- Add tests for logic that can be tested on the JVM. Keeping such logic free of Android
-  imports (as in `WebAuth`, `MotionDetector` and `EventStore`) is deliberate.
+- Run the four Gradle tasks under [Building from source](#building-from-source) before
+  opening a pull request; CI runs the same ones.
+- Add JVM tests for logic that can run without Android. Keeping that logic free of
+  Android imports, as in `WebAuth`, `MotionDetector`, `EventStore` and `StreamFlip`, is
+  deliberate.
 - Never commit keystores, passwords or `keystore.properties`.
 
 ---
 
 ## License
 
-Released under the [MIT License](LICENSE) — you may use, modify and redistribute this
-software, including commercially, provided the copyright notice and licence text are
-retained.
+Released under the [MIT License](LICENSE). You may use, modify and redistribute this
+software, including commercially, as long as the copyright notice and licence text are
+kept.
 
-The bundled dependencies listed below are Apache-2.0 licensed and remain under their own
-terms.
+The dependencies below are licensed under Apache-2.0 and remain under their own terms.
 
-### Built with
-
-- [RootEncoder](https://github.com/pedroSG94/RootEncoder) and
-  [RTSP-Server](https://github.com/pedroSG94/RTSP-Server) by pedroSG94
-- [NanoHTTPD](https://github.com/NanoHttpd/nanohttpd)
-- [MediaPipe Tasks](https://ai.google.dev/edge/mediapipe/solutions/vision/object_detector)
-- [ML Kit GenAI](https://developers.google.com/ml-kit/genai) (Gemini Nano captions)
+**Built with**
+[RootEncoder](https://github.com/pedroSG94/RootEncoder) and
+[RTSP-Server](https://github.com/pedroSG94/RTSP-Server) by pedroSG94,
+[NanoHTTPD](https://github.com/NanoHttpd/nanohttpd),
+[MediaPipe Tasks](https://ai.google.dev/edge/mediapipe/solutions/vision/object_detector)
+and [ML Kit GenAI](https://developers.google.com/ml-kit/genai) (Gemini Nano captions).
