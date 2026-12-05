@@ -4,8 +4,8 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Dark charcoal background -->
+    <!-- Navy background; the foreground art was cut from this exact colour -->
     <path
-        android:fillColor="#1A1A2E"
+        android:fillColor="#181A31"
         android:pathData="M0,0h108v108h-108z" />
 </vector>
