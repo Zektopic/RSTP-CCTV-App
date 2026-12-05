@@ -122,7 +122,7 @@ internet.
 
 > [!IMPORTANT]
 > **Upgrading from a release older than 1.1.0?** Uninstall it first. The signing key
-> changed in 1.1.0 (see [Security](#signing-key-rotation)), and Android refuses to update
+> changed in 1.1.0 (see [why](#signing-key-change-in-110)), and Android refuses to update
 > an app across a key change.
 
 ---
@@ -250,12 +250,44 @@ This app puts a camera on your network, and its defaults reflect that.
 >   anyone who can reach port 8080 can watch the camera and change its settings.
 > - **Put the phone on an IoT VLAN or guest network** if your router supports one.
 
-### Signing key rotation
+### Signing key change in 1.1.0
 
-The release signing key used before version 1.1.0 was committed to this public repository
-and must be treated as compromised. It has been removed and replaced. If you installed a
-release built before 1.1.0, uninstall it before installing a newer one; your settings and
-passwords will need to be set again.
+> [!WARNING]
+> **Uninstall any build older than 1.1.0 before installing 1.1.0 or later.** Android
+> will not update an app across a change of signing key: the install fails with *App not
+> installed* (`INSTALL_FAILED_UPDATE_INCOMPATIBLE` over adb). Uninstalling resets the
+> app's settings, so the RTSP and dashboard passwords need to be set again.
+
+**What happened.** On 18 March 2026, to fix a broken release build, the release keystore
+(`app/release.jks`) was committed to this public repository, with its passwords as
+fallback values in `app/build.gradle.kts`. Anyone with a copy of the repository had
+everything needed to sign an APK as this app.
+
+**Why it matters.** Android accepts an update only when it is signed with the same key as
+the installed app; that is how it knows the update comes from the same developer. With
+the key public, anyone could have built a modified version, for example one that sends
+the camera feed somewhere else, and Android would have installed it over the genuine app
+as an ordinary update.
+
+**What was done.** In August 2026 the keystore and the passwords were removed from the
+repository and a new key was created
+([#13](https://github.com/Zektopic/RSTP-CCTV-App/pull/13)). The new key has never been
+committed: it lives outside the repository and reaches the release workflow only as
+encrypted repository secrets. The old key is still readable in the public git history and
+cannot be withdrawn, which is why replacing it was the only fix.
+
+**Which builds are affected.** Every release published before 1.1.0 is signed with a
+different key from 1.1.0, so all of them need the uninstall:
+
+| Releases | Signed with |
+|---|---|
+| `V0.1` (28 January 2026) to `release-2026-03-14-15-49-26` | The build machine's Android debug key |
+| `release-2026-03-18-02-16-46` | The leaked key |
+| `v1.1.0` and later | The new release key |
+
+Only download the app from this repository's
+[Releases](https://github.com/Zektopic/RSTP-CCTV-App/releases) page, and treat any copy of
+a pre-1.1.0 build from anywhere else as untrusted.
 
 ### Reporting a vulnerability
 
