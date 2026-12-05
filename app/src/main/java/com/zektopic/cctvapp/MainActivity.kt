@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -14,6 +15,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
+import android.widget.CompoundButton
+import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -60,6 +63,7 @@ class MainActivity : AppCompatActivity() {
      */
     private val adaptiveQualityListener =
         android.widget.CompoundButton.OnCheckedChangeListener { _, isChecked ->
+            if (syncingFromPreferences) return@OnCheckedChangeListener
             AppPreferences.setAdaptiveQualityEnabled(this, isChecked)
             // Applied on the fly by the service, so no stream restart is needed.
             sendSettingToService("adaptive_quality_enabled", isChecked.toString())
@@ -83,6 +87,31 @@ class MainActivity : AppCompatActivity() {
     private val bitrateChoicesKbps =
         intArrayOf(AppPreferences.BITRATE_AUTO, 1000, 2000, 4000, 6000, 8000, 12000, 20000)
 
+    /**
+     * True while controls are being written from saved settings rather than by the user.
+     *
+     * Writing a switch fires its listener, and most listeners call [restartServer], which
+     * sends whatever the screen shows -- part old, part new, halfway through a reload.
+     * Every switch listener returns early while this is set.
+     */
+    private var syncingFromPreferences = false
+
+    /** What [syncCredentialField] last put in each credential field; null before the first fill. */
+    private var syncedUsername: String? = null
+    private var syncedPassword: String? = null
+
+    private val settingsSync = Runnable { syncSettingsFromPreferences() }
+
+    /**
+     * Picks up changes made while the screen is open, mostly from the web dashboard.
+     * Posted rather than run inline, so a burst of writes (the dashboard's auth update
+     * saves three keys) becomes one reload.
+     */
+    private val preferencesListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        binding.root.removeCallbacks(settingsSync)
+        binding.root.post(settingsSync)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -93,6 +122,90 @@ class MainActivity : AppCompatActivity() {
         updateNetworkInfo()
         showGeneratedPasswordIfAny()
         autoStartServerIfNeeded()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppPreferences.registerChangeListener(this, preferencesListener)
+        syncSettingsFromPreferences()
+    }
+
+    override fun onPause() {
+        AppPreferences.unregisterChangeListener(this, preferencesListener)
+        binding.root.removeCallbacks(settingsSync)
+        super.onPause()
+    }
+
+    /**
+     * The saved view state is the previous instance's screen. It can predate a change made
+     * from the dashboard in between -- this activity is recreated on rotation and on a
+     * dark-mode or locale switch -- and restoring it re-checks switches, whose listeners
+     * would push those old values to the service and back into preferences. Restore with
+     * the listeners muted; [onResume] then re-reads preferences.
+     */
+    override fun onRestoreInstanceState(savedInstanceState: Bundle) {
+        syncingFromPreferences = true
+        try {
+            super.onRestoreInstanceState(savedInstanceState)
+        } finally {
+            syncingFromPreferences = false
+        }
+        // The fields were just restored to what the old instance showed, so compare them
+        // with what the old instance had synced, not with what this one loaded in onCreate.
+        syncedUsername = savedInstanceState.getString(STATE_SYNCED_USERNAME)
+        syncedPassword = savedInstanceState.getString(STATE_SYNCED_PASSWORD)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_SYNCED_USERNAME, syncedUsername)
+        outState.putString(STATE_SYNCED_PASSWORD, syncedPassword)
+    }
+
+    /**
+     * Re-reads every setting into the screen, sending nothing back to the service.
+     *
+     * The dashboard changes the same preferences through the service, but this screen read
+     * them only in onCreate. Coming back to the app showed the old values, and the next
+     * change made here called [restartServer] with them, undoing the dashboard's changes.
+     *
+     * The server switch is refreshed too: if the server was stopped from its notification
+     * meanwhile, a switch still showing "on" made the next setting change start it again.
+     */
+    private fun syncSettingsFromPreferences() {
+        syncingFromPreferences = true
+        try {
+            loadSavedSettings()
+            loadAdvancedSettings()
+            setAdvancedVisible(AppPreferences.getAdvancedUnlocked(this))
+            updateServerStatus(isServiceRunning(CctvServerService::class.java))
+        } finally {
+            syncingFromPreferences = false
+        }
+        // Credentials are part of the RTSP URL shown on screen.
+        updateNetworkInfo()
+    }
+
+    /**
+     * Like setOnCheckedChangeListener, but [onChange] only hears the user: changes made
+     * while [syncingFromPreferences] are ignored.
+     */
+    private fun CompoundButton.setOnUserCheckedChangeListener(onChange: (Boolean) -> Unit) {
+        setOnCheckedChangeListener { _, isChecked ->
+            if (!syncingFromPreferences) onChange(isChecked)
+        }
+    }
+
+    /**
+     * Shows [stored] in a credential field unless it holds typing the user has not saved.
+     * Those fields are saved only on focus loss, and a reload in between would silently
+     * throw the typing away. Returns the value to remember as synced.
+     */
+    private fun syncCredentialField(field: EditText, stored: String, synced: String?): String? {
+        val shown = field.text.toString()
+        if (hasUnsavedEdit(shown, synced, stored)) return synced
+        if (shown != stored) field.setText(stored)
+        return stored
     }
 
     private fun setupViews() {
@@ -478,8 +591,8 @@ class MainActivity : AppCompatActivity() {
         // Load saved auth settings
         val authEnabled = AppPreferences.getAuthEnabled(this)
         binding.switchAuth.isChecked = authEnabled
-        binding.editUsername.setText(AppPreferences.getUsername(this))
-        binding.editPassword.setText(AppPreferences.getPassword(this))
+        syncedUsername = syncCredentialField(binding.editUsername, AppPreferences.getUsername(this), syncedUsername)
+        syncedPassword = syncCredentialField(binding.editPassword, AppPreferences.getPassword(this), syncedPassword)
         setAuthFieldsEnabled(authEnabled)
 
         // Load saved overlay settings
@@ -504,7 +617,7 @@ class MainActivity : AppCompatActivity() {
         binding.switchObjectDetection.isChecked = AppPreferences.getObjectDetectionEnabled(this)
         binding.sliderMotionSensitivity.value = AppPreferences.getMotionSensitivity(this).toFloat()
         binding.sliderDetectionCooldown.value =
-            AppPreferences.getDetectionCooldownSeconds(this).toFloat().coerceIn(5f, 120f)
+            cooldownSliderValue(AppPreferences.getDetectionCooldownSeconds(this))
 
         // Load security & startup settings
         binding.switchWebAuth.isChecked = AppPreferences.getWebAuthEnabled(this)
@@ -526,6 +639,7 @@ class MainActivity : AppCompatActivity() {
     // it overwrites that refusal and leaves the switch on with no service behind it.
     private val serverSwitchListener =
         android.widget.CompoundButton.OnCheckedChangeListener { _, isChecked ->
+            if (syncingFromPreferences) return@OnCheckedChangeListener
             if (isChecked) {
                 startServer()
             } else {
@@ -543,7 +657,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.switchPreview.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchPreview.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setShowPreview(this, isChecked)
             if (binding.switchServer.isChecked) {
                 val intent = Intent(this, CctvServerService::class.java).apply {
@@ -597,7 +711,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Auth listeners
-        binding.switchAuth.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchAuth.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setAuthEnabled(this, isChecked)
             setAuthFieldsEnabled(isChecked)
             updateNetworkInfo()
@@ -622,12 +736,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Overlay listeners
-        binding.switchTimestamp.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchTimestamp.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setShowTimestamp(this, isChecked)
             restartServer()
         }
 
-        binding.switchDate.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchDate.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setShowDate(this, isChecked)
             restartServer()
         }
@@ -652,7 +766,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Flashlight & Night Mode listeners
-        binding.switchFlashlight.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchFlashlight.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setFlashlightEnabled(this, isChecked)
             if (binding.switchServer.isChecked) {
                 val intent = Intent(this, CctvServerService::class.java).apply {
@@ -663,7 +777,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.switchNightMode.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchNightMode.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setNightModeEnabled(this, isChecked)
             if (binding.switchServer.isChecked) {
                 val intent = Intent(this, CctvServerService::class.java).apply {
@@ -674,45 +788,49 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.switchDetectionEnabled.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchDetectionEnabled.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setDetectionEnabled(this, isChecked)
             restartServer()
         }
 
-        binding.switchMotionDetection.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchMotionDetection.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setMotionDetectionEnabled(this, isChecked)
             restartServer()
         }
 
-        binding.switchObjectDetection.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchObjectDetection.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setObjectDetectionEnabled(this, isChecked)
             restartServer()
         }
 
         binding.sliderMotionSensitivity.addOnChangeListener { _, value, fromUser ->
-            if (fromUser) AppPreferences.setMotionSensitivity(this, value.toInt())
+            if (!fromUser) return@addOnChangeListener
+            AppPreferences.setMotionSensitivity(this, value.toInt())
+            // The service reads this only when it starts, so without this a change here did
+            // nothing until the next restart. (The cooldown below is read per event.)
+            sendSettingToService("motion_sensitivity", value.toInt().toString())
         }
 
         binding.sliderDetectionCooldown.addOnChangeListener { _, value, fromUser ->
             if (fromUser) AppPreferences.setDetectionCooldownSeconds(this, value.toInt())
         }
 
-        binding.switchWebAuth.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchWebAuth.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setWebAuthEnabled(this, isChecked)
             if (isChecked) showGeneratedPasswordIfAny()
             sendSettingToService("web_auth_enabled", isChecked.toString())
         }
 
-        binding.switchAudio.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchAudio.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setAudioEnabled(this, isChecked)
             restartServer()
         }
 
-        binding.switchStartOnBoot.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchStartOnBoot.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setStartOnBoot(this, isChecked)
         }
 
-        binding.switchAutoStart.setOnCheckedChangeListener { _, isChecked ->
+        binding.switchAutoStart.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setAutoStartOnLaunch(this, isChecked)
         }
 
@@ -828,6 +946,28 @@ class MainActivity : AppCompatActivity() {
         /** Sentinel meaning "ask the camera for its maximum"; resolved in the service. */
         val MAX_RESOLUTION = Pair(0, 0)
         private val DEFAULT_RESOLUTION = Pair(640, 480)
+
+        private const val STATE_SYNCED_USERNAME = "synced_username"
+        private const val STATE_SYNCED_PASSWORD = "synced_password"
+
+        /**
+         * Whether a credential field holds typing the user has not saved yet: it differs
+         * both from what the app last put there ([synced], null before the first fill) and
+         * from what is saved now ([stored]).
+         */
+        fun hasUnsavedEdit(shown: String, synced: String?, stored: String): Boolean =
+            synced != null && shown != synced && shown != stored
+
+        /**
+         * The cooldown slider position for a stored cooldown.
+         *
+         * The slider runs 5..120 in steps of 5, but the dashboard's set-setting endpoint
+         * stores anything in 1..600, and Slider throws on a value off its step -- so a
+         * cooldown of 7 s crashed this screen. The stored value stays in effect; the
+         * slider shows the nearest position it can.
+         */
+        fun cooldownSliderValue(seconds: Int): Float =
+            (Math.round(seconds / 5f) * 5).coerceIn(5, 120).toFloat()
 
         /**
          * Parses a "WIDTHxHEIGHT" label, or "Max".
