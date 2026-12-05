@@ -363,167 +363,7 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             // unauthenticated while telling the user it was protected.
             getUsername = { AppPreferences.getUsername(this) },
             getPassword = { AppPreferences.getPassword(this) },
-            // Each branch assigns and persists synchronously on the calling thread, then
-            // posts only the camera/view work. That ordering matters: the dashboard polls
-            // /status immediately after a change, and an async assignment would make the
-            // toggle snap back to its old value.
-            onSettingUpdate = { key, value ->
-                when (key) {
-                    "camera_rotation" -> {
-                        val requested = value.toIntOrNull() ?: 0
-                        AppPreferences.setCameraRotation(this, requested)
-                        val sanitized = AppPreferences.getCameraRotation(this)
-                        if (cameraRotation != sanitized) {
-                            cameraRotation = sanitized
-                            onMain { restartStreamIfRunning() }
-                        }
-                    }
-                    "show_timestamp" -> {
-                        showTimestamp = value.toBoolean()
-                        AppPreferences.setShowTimestamp(this, showTimestamp)
-                        onMain { applyTimestampOverlay() }
-                    }
-                    "show_date" -> {
-                        showDate = value.toBoolean()
-                        AppPreferences.setShowDate(this, showDate)
-                        onMain { applyTimestampOverlay() }
-                    }
-                    "timestamp_position" -> {
-                        timestampPosition = value
-                        AppPreferences.setTimestampPosition(this, timestampPosition)
-                        onMain { applyTimestampOverlay() }
-                    }
-                    "timestamp_size" -> {
-                        timestampSize = value
-                        AppPreferences.setTimestampSize(this, timestampSize)
-                        onMain { applyTimestampOverlay() }
-                    }
-                    "flashlight_enabled" -> {
-                        flashlightEnabled = value.toBoolean()
-                        AppPreferences.setFlashlightEnabled(this, flashlightEnabled)
-                        onMain { applyFlashlight() }
-                    }
-                    "night_mode_enabled" -> {
-                        nightModeEnabled = value.toBoolean()
-                        AppPreferences.setNightModeEnabled(this, nightModeEnabled)
-                        onMain { updateNightModeSensor() }
-                    }
-                    // Legacy key. Still accepted because NVR setups and scripts built
-                    // against the old dashboard send it, and silently ignoring it would
-                    // break them with no error to go on.
-                    "force_software" -> {
-                        AppPreferences.setForceSoftware(this, value.toBoolean())
-                        encoderImplementation = AppPreferences.getEncoderImplementation(this)
-                        onMain { restartStreamIfRunning() }
-                    }
-                    // Capture pipeline. None of these touch the encoder, so none of
-                    // them restart the stream -- the next tick simply uses the new value.
-                    "active_snapshot_interval_ms" -> {
-                        AppPreferences.setActiveSnapshotIntervalMs(
-                            this, value.toIntOrNull() ?: CaptureProfile.DEFAULT_ACTIVE_INTERVAL_MS
-                        )
-                        loadCaptureProfile()
-                    }
-                    "idle_snapshot_interval_ms" -> {
-                        AppPreferences.setIdleSnapshotIntervalMs(
-                            this, value.toIntOrNull() ?: CaptureProfile.DEFAULT_IDLE_INTERVAL_MS
-                        )
-                        loadCaptureProfile()
-                    }
-                    "analysis_width" -> {
-                        AppPreferences.setAnalysisWidth(
-                            this, value.toIntOrNull() ?: CaptureProfile.DEFAULT_ANALYSIS_WIDTH
-                        )
-                        loadCaptureProfile()
-                    }
-                    "snapshot_jpeg_quality" -> {
-                        AppPreferences.setSnapshotJpegQuality(
-                            this, value.toIntOrNull() ?: CaptureProfile.DEFAULT_JPEG_QUALITY
-                        )
-                        loadCaptureProfile()
-                    }
-                    "adaptive_quality_enabled" -> {
-                        adaptiveQualityEnabled = value.toBoolean()
-                        AppPreferences.setAdaptiveQualityEnabled(this, adaptiveQualityEnabled)
-                        // Takes effect without a restart: the bitrate is adjusted on the
-                        // fly, so turning this off simply restores the configured value.
-                        onMain { applyAdaptiveQuality() }
-                    }
-                    "encoder_implementation" -> {
-                        AppPreferences.setEncoderImplementation(
-                            this,
-                            EncoderImplementation.fromStored(value)
-                        )
-                        encoderImplementation = AppPreferences.getEncoderImplementation(this)
-                        onMain { restartStreamIfRunning() }
-                    }
-                    // Encoder tuning. Each of these can only take effect by preparing
-                    // the encoder again, so they all restart an in-flight stream.
-                    "bitrate_kbps" -> {
-                        val requested = value.toIntOrNull() ?: AppPreferences.BITRATE_AUTO
-                        AppPreferences.setBitrateKbps(this, requested)
-                        bitrateKbps = AppPreferences.getBitrateKbps(this)
-                        onMain { restartStreamIfRunning() }
-                    }
-                    "video_fps" -> {
-                        val requested = value.toIntOrNull() ?: EncoderProfile.DEFAULT_FPS
-                        AppPreferences.setVideoFps(this, requested)
-                        videoFps = AppPreferences.getVideoFps(this)
-                        onMain { restartStreamIfRunning() }
-                    }
-                    "keyframe_interval_seconds" -> {
-                        val requested = value.toIntOrNull()
-                            ?: EncoderProfile.DEFAULT_KEYFRAME_INTERVAL_SECONDS
-                        AppPreferences.setKeyframeIntervalSeconds(this, requested)
-                        keyframeIntervalSeconds = AppPreferences.getKeyframeIntervalSeconds(this)
-                        onMain { restartStreamIfRunning() }
-                    }
-                    "show_preview" -> {
-                        showPreview = value.toBoolean()
-                        AppPreferences.setShowPreview(this, showPreview)
-                        onMain { updateOverlaySize() }
-                    }
-                    "audio_enabled" -> {
-                        audioEnabled = value.toBoolean()
-                        AppPreferences.setAudioEnabled(this, audioEnabled)
-                        // Re-declare the type BEFORE the stream comes back with audio:
-                        // the restart would otherwise open the microphone while the
-                        // service is still declared camera-only, which is the very
-                        // SecurityException the type is there to prevent.
-                        onMain {
-                            applyForegroundServiceType()
-                            restartStreamIfRunning()
-                        }
-                    }
-                    "web_auth_enabled" -> {
-                        webAuthEnabled = value.toBoolean()
-                        AppPreferences.setWebAuthEnabled(this, webAuthEnabled)
-                    }
-                    "detection_enabled" -> {
-                        detectionEnabled = value.toBoolean()
-                        AppPreferences.setDetectionEnabled(this, detectionEnabled)
-                    }
-                    "motion_detection_enabled" -> {
-                        motionDetectionEnabled = value.toBoolean()
-                        AppPreferences.setMotionDetectionEnabled(this, motionDetectionEnabled)
-                    }
-                    "object_detection_enabled" -> {
-                        objectDetectionEnabled = value.toBoolean()
-                        AppPreferences.setObjectDetectionEnabled(this, objectDetectionEnabled)
-                    }
-                    "motion_sensitivity" -> {
-                        value.toIntOrNull()?.let { sensitivity ->
-                            AppPreferences.setMotionSensitivity(this, sensitivity)
-                            motionDetector.updateSensitivity(sensitivity)
-                        }
-                    }
-                    "detection_cooldown_seconds" -> {
-                        value.toIntOrNull()?.let { seconds ->
-                            AppPreferences.setDetectionCooldownSeconds(this, seconds)
-                        }
-                    }
-                }
-            },
+            onSettingUpdate = { key, value -> applySetting(key, value) },
             getShowTimestamp = { showTimestamp },
             getShowDate = { showDate },
             getTimestampPosition = { timestampPosition },
@@ -591,6 +431,174 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         idleSnapshotIntervalMs = AppPreferences.getIdleSnapshotIntervalMs(this)
         analysisWidth = AppPreferences.getAnalysisWidth(this)
         snapshotJpegQuality = AppPreferences.getSnapshotJpegQuality(this)
+    }
+
+    /**
+     * Applies one setting by key, from the dashboard's `/action/set-setting` or the app's
+     * `ACTION_SET_SETTING`. Both share this so a key cannot work from one and not the other.
+     *
+     * Each branch assigns and persists synchronously on the calling thread, then posts
+     * only the camera/view work. That ordering matters: the dashboard polls /status
+     * immediately after a change, and an async assignment would make the toggle snap
+     * back to its old value. On the main thread (the Intent path) [onMain] runs inline.
+     */
+    private fun applySetting(key: String, value: String) {
+        when (key) {
+            "camera_rotation" -> {
+                val requested = value.toIntOrNull() ?: 0
+                AppPreferences.setCameraRotation(this, requested)
+                val sanitized = AppPreferences.getCameraRotation(this)
+                if (cameraRotation != sanitized) {
+                    cameraRotation = sanitized
+                    onMain { restartStreamIfRunning() }
+                }
+            }
+            "show_timestamp" -> {
+                showTimestamp = value.toBoolean()
+                AppPreferences.setShowTimestamp(this, showTimestamp)
+                onMain { applyTimestampOverlay() }
+            }
+            "show_date" -> {
+                showDate = value.toBoolean()
+                AppPreferences.setShowDate(this, showDate)
+                onMain { applyTimestampOverlay() }
+            }
+            "timestamp_position" -> {
+                timestampPosition = value
+                AppPreferences.setTimestampPosition(this, timestampPosition)
+                onMain { applyTimestampOverlay() }
+            }
+            "timestamp_size" -> {
+                timestampSize = value
+                AppPreferences.setTimestampSize(this, timestampSize)
+                onMain { applyTimestampOverlay() }
+            }
+            "flashlight_enabled" -> {
+                flashlightEnabled = value.toBoolean()
+                AppPreferences.setFlashlightEnabled(this, flashlightEnabled)
+                onMain { applyFlashlight() }
+            }
+            "night_mode_enabled" -> {
+                nightModeEnabled = value.toBoolean()
+                AppPreferences.setNightModeEnabled(this, nightModeEnabled)
+                onMain { updateNightModeSensor() }
+            }
+            // Legacy key. Still accepted because NVR setups and scripts built
+            // against the old dashboard send it, and silently ignoring it would
+            // break them with no error to go on.
+            "force_software" -> {
+                AppPreferences.setForceSoftware(this, value.toBoolean())
+                encoderImplementation = AppPreferences.getEncoderImplementation(this)
+                onMain { restartStreamIfRunning() }
+            }
+            // Capture pipeline. None of these touch the encoder, so none of
+            // them restart the stream -- the next tick simply uses the new value.
+            "active_snapshot_interval_ms" -> {
+                AppPreferences.setActiveSnapshotIntervalMs(
+                    this, value.toIntOrNull() ?: CaptureProfile.DEFAULT_ACTIVE_INTERVAL_MS
+                )
+                loadCaptureProfile()
+            }
+            "idle_snapshot_interval_ms" -> {
+                AppPreferences.setIdleSnapshotIntervalMs(
+                    this, value.toIntOrNull() ?: CaptureProfile.DEFAULT_IDLE_INTERVAL_MS
+                )
+                loadCaptureProfile()
+            }
+            "analysis_width" -> {
+                AppPreferences.setAnalysisWidth(
+                    this, value.toIntOrNull() ?: CaptureProfile.DEFAULT_ANALYSIS_WIDTH
+                )
+                loadCaptureProfile()
+            }
+            "snapshot_jpeg_quality" -> {
+                AppPreferences.setSnapshotJpegQuality(
+                    this, value.toIntOrNull() ?: CaptureProfile.DEFAULT_JPEG_QUALITY
+                )
+                loadCaptureProfile()
+            }
+            "adaptive_quality_enabled" -> {
+                adaptiveQualityEnabled = value.toBoolean()
+                AppPreferences.setAdaptiveQualityEnabled(this, adaptiveQualityEnabled)
+                // Takes effect without a restart: the bitrate is adjusted on the
+                // fly, so turning this off simply restores the configured value.
+                onMain { applyAdaptiveQuality() }
+            }
+            "encoder_implementation" -> {
+                AppPreferences.setEncoderImplementation(
+                    this,
+                    EncoderImplementation.fromStored(value)
+                )
+                encoderImplementation = AppPreferences.getEncoderImplementation(this)
+                onMain { restartStreamIfRunning() }
+            }
+            // Encoder tuning. Each of these can only take effect by preparing
+            // the encoder again, so they all restart an in-flight stream.
+            "bitrate_kbps" -> {
+                val requested = value.toIntOrNull() ?: AppPreferences.BITRATE_AUTO
+                AppPreferences.setBitrateKbps(this, requested)
+                bitrateKbps = AppPreferences.getBitrateKbps(this)
+                onMain { restartStreamIfRunning() }
+            }
+            "video_fps" -> {
+                val requested = value.toIntOrNull() ?: EncoderProfile.DEFAULT_FPS
+                AppPreferences.setVideoFps(this, requested)
+                videoFps = AppPreferences.getVideoFps(this)
+                onMain { restartStreamIfRunning() }
+            }
+            "keyframe_interval_seconds" -> {
+                val requested = value.toIntOrNull()
+                    ?: EncoderProfile.DEFAULT_KEYFRAME_INTERVAL_SECONDS
+                AppPreferences.setKeyframeIntervalSeconds(this, requested)
+                keyframeIntervalSeconds = AppPreferences.getKeyframeIntervalSeconds(this)
+                onMain { restartStreamIfRunning() }
+            }
+            "show_preview" -> {
+                showPreview = value.toBoolean()
+                AppPreferences.setShowPreview(this, showPreview)
+                onMain { updateOverlaySize() }
+            }
+            "audio_enabled" -> {
+                audioEnabled = value.toBoolean()
+                AppPreferences.setAudioEnabled(this, audioEnabled)
+                // Re-declare the type BEFORE the stream comes back with audio:
+                // the restart would otherwise open the microphone while the
+                // service is still declared camera-only, which is the very
+                // SecurityException the type is there to prevent.
+                onMain {
+                    applyForegroundServiceType()
+                    restartStreamIfRunning()
+                }
+            }
+            "web_auth_enabled" -> {
+                webAuthEnabled = value.toBoolean()
+                AppPreferences.setWebAuthEnabled(this, webAuthEnabled)
+            }
+            "detection_enabled" -> {
+                detectionEnabled = value.toBoolean()
+                AppPreferences.setDetectionEnabled(this, detectionEnabled)
+            }
+            "motion_detection_enabled" -> {
+                motionDetectionEnabled = value.toBoolean()
+                AppPreferences.setMotionDetectionEnabled(this, motionDetectionEnabled)
+            }
+            "object_detection_enabled" -> {
+                objectDetectionEnabled = value.toBoolean()
+                AppPreferences.setObjectDetectionEnabled(this, objectDetectionEnabled)
+            }
+            "motion_sensitivity" -> {
+                value.toIntOrNull()?.let { sensitivity ->
+                    AppPreferences.setMotionSensitivity(this, sensitivity)
+                    motionDetector.updateSensitivity(sensitivity)
+                }
+            }
+            "detection_cooldown_seconds" -> {
+                value.toIntOrNull()?.let { seconds ->
+                    AppPreferences.setDetectionCooldownSeconds(this, seconds)
+                }
+            }
+            else -> android.util.Log.w("CctvServerService", "Ignoring unknown setting: $key")
+        }
     }
 
     /**
@@ -886,10 +894,10 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         if (intent?.action == "ACTION_SET_SETTING") {
             val key = intent.getStringExtra("setting_key")
             val value = intent.getStringExtra("setting_value")
-            if (key == "web_auth_enabled" && value != null) {
-                webAuthEnabled = value.toBoolean()
-                AppPreferences.setWebAuthEnabled(this, webAuthEnabled)
-            }
+            // Same handler as the dashboard. This used to honour web_auth_enabled only, so
+            // every other key the app sends here (adaptive quality and the capture
+            // pipeline) was saved but not applied until the service was next created.
+            if (key != null && value != null) applySetting(key, value)
             return START_STICKY
         }
 
@@ -950,6 +958,17 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             ?: AppPreferences.getAudioEnabled(this)
         AppPreferences.setAudioEnabled(this, audioEnabled)
         motionDetector.updateSensitivity(AppPreferences.getMotionSensitivity(this))
+
+        // The live-applied advanced settings, re-read for the same reason as the encoder
+        // tuning below. "Reset advanced settings" in the app rewrites them all and then
+        // sends a start Intent, and without this the service kept the old capture
+        // cadence and adaptive policy until it was next created.
+        loadCaptureProfile()
+        val newAdaptiveQualityEnabled = AppPreferences.getAdaptiveQualityEnabled(this)
+        if (adaptiveQualityEnabled != newAdaptiveQualityEnabled) {
+            adaptiveQualityEnabled = newAdaptiveQualityEnabled
+            applyAdaptiveQuality()
+        }
 
         applyForegroundServiceType()
 

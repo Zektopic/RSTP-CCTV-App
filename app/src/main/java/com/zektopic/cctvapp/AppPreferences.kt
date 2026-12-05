@@ -21,6 +21,21 @@ object AppPreferences {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    /**
+     * Calls [listener] on the main thread whenever a setting changes, whoever wrote it --
+     * including the service applying a change made from the web dashboard.
+     *
+     * SharedPreferences holds listeners weakly, so the caller must keep its own reference
+     * for as long as it stays registered.
+     */
+    fun registerChangeListener(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs(context).registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterChangeListener(context: Context, listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs(context).unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
     // --- Video Codec ---
     fun getVideoCodec(context: Context): String =
         prefs(context).getString(KEY_VIDEO_CODEC, "H264") ?: "H264"
