@@ -584,6 +584,8 @@ class MainActivity : AppCompatActivity() {
         val savedRotation = AppPreferences.getCameraRotation(this)
         val rotationIndex = rotationValues.indexOf(savedRotation).takeIf { it >= 0 } ?: 0
         (binding.spinnerRotation as? AutoCompleteTextView)?.setText(rotations[rotationIndex], false)
+        binding.switchFlipHorizontal.isChecked = AppPreferences.getFlipHorizontal(this)
+        binding.switchFlipVertical.isChecked = AppPreferences.getFlipVertical(this)
 
         // Load saved toggles
         binding.switchPreview.isChecked = AppPreferences.getShowPreview(this)
@@ -708,6 +710,17 @@ class MainActivity : AppCompatActivity() {
         (binding.spinnerRotation as? AutoCompleteTextView)?.setOnItemClickListener { _, _, position, _ ->
             AppPreferences.setCameraRotation(this, rotationValues[position])
             restartServer()
+        }
+
+        // Flips apply live in the service, so they don't restart the stream.
+        binding.switchFlipHorizontal.setOnUserCheckedChangeListener { isChecked ->
+            AppPreferences.setFlipHorizontal(this, isChecked)
+            sendSettingToService("flip_horizontal", isChecked.toString())
+        }
+
+        binding.switchFlipVertical.setOnUserCheckedChangeListener { isChecked ->
+            AppPreferences.setFlipVertical(this, isChecked)
+            sendSettingToService("flip_vertical", isChecked.toString())
         }
 
         // Auth listeners

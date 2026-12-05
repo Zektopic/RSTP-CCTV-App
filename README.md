@@ -247,6 +247,8 @@ cross-origin `Origin` header are rejected with `403`.
 | Key | Type | Meaning |
 |---|---|---|
 | `camera_rotation` | `0` \| `90` \| `180` \| `270` | Clockwise rotation of the encoded stream |
+| `flip_horizontal` | bool | Mirror the picture left-right, e.g. for a mirrored front camera. Applies live |
+| `flip_vertical` | bool | Mirror the picture top-bottom. Applies live |
 | `show_timestamp` | bool | Timestamp overlay |
 | `show_date` | bool | Date overlay |
 | `timestamp_position` | `Top Left` \| `Top Right` \| `Bottom Left` \| `Bottom Right` | Overlay corner |
