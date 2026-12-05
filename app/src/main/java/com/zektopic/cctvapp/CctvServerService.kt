@@ -74,6 +74,9 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
     @Volatile private var videoCodec = "H264"
     /** Clockwise rotation applied to the encoded stream (0, 90, 180 or 270). */
     @Volatile private var cameraRotation = 0
+    /** Mirror the picture left-right / top-bottom, as viewers see it. See [applyFlip]. */
+    @Volatile private var flipHorizontal = false
+    @Volatile private var flipVertical = false
     /**
      * The codec actually negotiated with the encoder, which differs from [videoCodec] when
      * the requested one could not be prepared. Surfaced in /status so the dashboard can
@@ -235,6 +238,8 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         videoWidth = AppPreferences.getVideoWidth(this)
         videoHeight = AppPreferences.getVideoHeight(this)
         cameraRotation = AppPreferences.getCameraRotation(this)
+        flipHorizontal = AppPreferences.getFlipHorizontal(this)
+        flipVertical = AppPreferences.getFlipVertical(this)
         encoderImplementation = AppPreferences.getEncoderImplementation(this)
         adaptiveQualityEnabled = AppPreferences.getAdaptiveQualityEnabled(this)
         loadCaptureProfile()
@@ -354,6 +359,8 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
                 if (videoWidth == 0 && videoHeight == 0) "0x0" else "${videoWidth}x${videoHeight}"
             },
             getCameraRotation = { cameraRotation },
+            getFlipHorizontal = { flipHorizontal },
+            getFlipVertical = { flipVertical },
             getAuthEnabled = { authEnabled },
             // Read straight from preferences rather than the cached fields. The service
             // caches these at onCreate, but MainActivity seeds the generated password
@@ -452,6 +459,18 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
                     cameraRotation = sanitized
                     onMain { restartStreamIfRunning() }
                 }
+            }
+            // A flip changes only the camera render's matrix, so it applies to the
+            // next frame without restarting the stream.
+            "flip_horizontal" -> {
+                flipHorizontal = value.toBoolean()
+                AppPreferences.setFlipHorizontal(this, flipHorizontal)
+                onMain { applyFlip() }
+            }
+            "flip_vertical" -> {
+                flipVertical = value.toBoolean()
+                AppPreferences.setFlipVertical(this, flipVertical)
+                onMain { applyFlip() }
             }
             "show_timestamp" -> {
                 showTimestamp = value.toBoolean()
@@ -964,6 +983,8 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         // sends a start Intent, and without this the service kept the old capture
         // cadence and adaptive policy until it was next created.
         loadCaptureProfile()
+        flipHorizontal = AppPreferences.getFlipHorizontal(this)
+        flipVertical = AppPreferences.getFlipVertical(this)
         val newAdaptiveQualityEnabled = AppPreferences.getAdaptiveQualityEnabled(this)
         if (adaptiveQualityEnabled != newAdaptiveQualityEnabled) {
             adaptiveQualityEnabled = newAdaptiveQualityEnabled
@@ -1175,6 +1196,10 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
                     android.util.Log.d("CctvServerService", "RTSP auth disabled")
                 }
 
+                // Before prepareVideo: which camera axis is the picture's horizontal
+                // depends on the rotation, and a rotation change comes through here.
+                applyFlip()
+
                 // The five-argument overload is (w, h, fps, bitrate, rotation) and
                 // hard-codes a 2 second keyframe interval internally. The six-argument
                 // one takes the interval explicitly -- that extra argument is the whole
@@ -1232,6 +1257,20 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    /**
+     * Applies [flipHorizontal] and [flipVertical] to the stream, snapshots and preview.
+     *
+     * This flips at the camera source rather than with the stream flip
+     * (`setIsStreamHorizontalFlip`). The stream flip is applied after the filters, so it
+     * would mirror the timestamp overlay text as well.
+     */
+    private fun applyFlip() {
+        if (!::openGlView.isInitialized) return
+        val (horizontal, vertical) =
+            StreamFlip.cameraFlip(cameraRotation, flipHorizontal, flipVertical)
+        openGlView.setCameraFlip(horizontal, vertical)
     }
 
     private fun applyTimestampOverlay() {

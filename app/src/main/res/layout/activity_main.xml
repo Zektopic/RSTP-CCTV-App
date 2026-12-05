@@ -181,6 +181,28 @@
                         tools:ignore="LabelFor" />
                 </com.google.android.material.textfield.TextInputLayout>
 
+                <!-- Picture flip -->
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_flip_horizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/flip_horizontal"
+                    android:textAppearance="@style/TextAppearance.Material3.BodyLarge" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switch_flip_vertical"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/flip_vertical"
+                    android:textAppearance="@style/TextAppearance.Material3.BodyLarge" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/flip_summary"
+                    android:textAppearance="@style/TextAppearance.Material3.BodySmall" />
+
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

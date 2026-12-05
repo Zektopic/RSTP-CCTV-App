@@ -59,6 +59,8 @@ class WebServerAuthInstrumentedTest {
             onResolutionUpdate = { _, _ -> },
             getCurrentResolution = { "640x480" },
             getCameraRotation = { 0 },
+            getFlipHorizontal = { false },
+            getFlipVertical = { false },
             getAuthEnabled = { false },
             getUsername = { username },
             getPassword = { password },

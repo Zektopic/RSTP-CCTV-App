@@ -75,6 +75,28 @@ object AppPreferences {
         prefs(context).edit().putInt(KEY_CAMERA_ROTATION, value).apply()
     }
 
+    // --- Picture flip ---
+    // In the picture as viewers see it, after rotation. See StreamFlip for how these map
+    // onto the camera.
+    private const val KEY_FLIP_HORIZONTAL = "flip_horizontal"
+    private const val KEY_FLIP_VERTICAL = "flip_vertical"
+
+    /** Mirror left and right. Undoes a mirrored front camera. Off by default. */
+    fun getFlipHorizontal(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FLIP_HORIZONTAL, false)
+
+    fun setFlipHorizontal(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_FLIP_HORIZONTAL, enabled).apply()
+    }
+
+    /** Mirror top and bottom. Off by default. */
+    fun getFlipVertical(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_FLIP_VERTICAL, false)
+
+    fun setFlipVertical(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_FLIP_VERTICAL, enabled).apply()
+    }
+
     // --- Encoder implementation ---
     private const val KEY_ENCODER_IMPLEMENTATION = "encoder_implementation"
 

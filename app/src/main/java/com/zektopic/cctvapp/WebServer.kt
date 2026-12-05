@@ -22,6 +22,8 @@ class WebServer(
     private val onResolutionUpdate: (Int, Int) -> Unit,
     private val getCurrentResolution: () -> String,
     private val getCameraRotation: () -> Int,
+    private val getFlipHorizontal: () -> Boolean,
+    private val getFlipVertical: () -> Boolean,
     private val getAuthEnabled: () -> Boolean,
     private val getUsername: () -> String,
     private val getPassword: () -> String,
@@ -259,6 +261,8 @@ class WebServer(
                 "activeCodec":"${getActiveCodec()}",
                 "resolution":"$resolution",
                 "cameraRotation":${getCameraRotation()},
+                "flipHorizontal":${getFlipHorizontal()},
+                "flipVertical":${getFlipVertical()},
                 "authEnabled":$authEnabled,
                 "username":"${escapeJson(username)}",
                 "rtspUrl":"${escapeJson(rtspUrl)}",
@@ -778,6 +782,20 @@ class WebServer(
                 </div>
             </div>
             <div class="setting-row">
+                <span class="setting-label">Flip horizontally (mirror)</span>
+                <label class="toggle">
+                    <input type="checkbox" id="toggleFlipHorizontal" onchange="setSetting('flip_horizontal', this.checked)">
+                    <span class="toggle-track"></span>
+                </label>
+            </div>
+            <div class="setting-row">
+                <span class="setting-label">Flip vertically</span>
+                <label class="toggle">
+                    <input type="checkbox" id="toggleFlipVertical" onchange="setSetting('flip_vertical', this.checked)">
+                    <span class="toggle-track"></span>
+                </label>
+            </div>
+            <div class="setting-row">
                 <div>
                     <span class="setting-label">Encoder</span>
                     <div class="setting-sublabel" id="encoderSublabel">Auto</div>
@@ -1140,6 +1158,8 @@ class WebServer(
                     document.getElementById('codecSelect').value = data.codec;
                     document.getElementById('resSelect').value = data.resolution;
                     document.getElementById('rotationSelect').value = data.cameraRotation;
+                    document.getElementById('toggleFlipHorizontal').checked = data.flipHorizontal;
+                    document.getElementById('toggleFlipVertical').checked = data.flipVertical;
                     
                     // Sync toggles
                     document.getElementById('encoderSelect').value = data.encoderImplementation;
