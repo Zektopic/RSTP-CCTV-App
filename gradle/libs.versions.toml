@@ -21,7 +21,7 @@ mediapipeTasksVision = "1.0.0"
 # Gemini Nano via AICore. Pre-release, and absent on most hardware -- every
 # call site must degrade silently when it is unavailable.
 mlkitGenaiImageDescription = "1.0.0-beta2"
-json = "20250517"
+json = "20260814"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
