@@ -183,6 +183,45 @@ class WebAuthTest {
         assertFalse(WebAuth.isOriginAllowed("http://evil.example.com", null))
     }
 
+    // --- isRequestAllowed (CSRF: Sec-Fetch-Site + Origin: null) ---
+
+    @Test
+    fun `state changing requests reject cross site Sec-Fetch-Site`() {
+        assertFalse(WebAuth.isRequestAllowed(null, "192.168.1.5:8080", "cross-site", isStateChanging = true))
+        assertFalse(WebAuth.isRequestAllowed(null, "192.168.1.5:8080", "same-site", isStateChanging = true))
+        assertFalse(WebAuth.isRequestAllowed(null, "192.168.1.5:8080", "Cross-Site", isStateChanging = true))
+    }
+
+    @Test
+    fun `state changing requests allow same origin, none, or missing Sec-Fetch-Site`() {
+        assertTrue(WebAuth.isRequestAllowed("http://192.168.1.5:8080", "192.168.1.5:8080", "same-origin", isStateChanging = true))
+        assertTrue(WebAuth.isRequestAllowed(null, "192.168.1.5:8080", "none", isStateChanging = true))
+        assertTrue(WebAuth.isRequestAllowed(null, "192.168.1.5:8080", null, isStateChanging = true))
+        assertTrue(WebAuth.isRequestAllowed(null, "192.168.1.5:8080", "", isStateChanging = true))
+    }
+
+    @Test
+    fun `state changing requests reject null origin from sandboxed iframes`() {
+        assertFalse(WebAuth.isRequestAllowed("null", "192.168.1.5:8080", null, isStateChanging = true))
+        assertFalse(WebAuth.isRequestAllowed("NULL", "192.168.1.5:8080", "same-origin", isStateChanging = true))
+    }
+
+    @Test
+    fun `read only requests allow top level cross site navigation`() {
+        assertTrue(WebAuth.isRequestAllowed(null, "192.168.1.5:8080", "cross-site", isStateChanging = false))
+        assertTrue(WebAuth.isRequestAllowed("null", "192.168.1.5:8080", null, isStateChanging = false))
+    }
+
+    // --- escapeJson ---
+
+    @Test
+    fun `escapes json quotes, backslashes, and control characters`() {
+        assertEquals("a\\\"b\\\\c", WebAuth.escapeJson("a\"b\\c"))
+        assertEquals("line1\\nline2\\r\\t", WebAuth.escapeJson("line1\nline2\r\t"))
+        assertEquals("\\u0000\\u001f", WebAuth.escapeJson("\u0000\u001f"))
+        assertEquals("Top Left", WebAuth.escapeJson("Top Left"))
+    }
+
     // --- escapeHtml (XSS) ---
 
     @Test

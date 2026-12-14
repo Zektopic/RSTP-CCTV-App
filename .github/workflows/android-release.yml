@@ -22,6 +22,7 @@ jobs:
   release:
     name: Build & publish release APK
     runs-on: [self-hosted, manupa-hnx]
+    timeout-minutes: 30
     permissions:
       contents: write # Required for creating a release
 
@@ -76,7 +77,9 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         if: env.RELEASE_KEYSTORE_BASE64 != ''
         run: |
+          umask 077
           echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "${RUNNER_TEMP}/release.jks"
+          chmod 600 "${RUNNER_TEMP}/release.jks"
           echo "path=${RUNNER_TEMP}/release.jks" >> "$GITHUB_OUTPUT"
 
       - name: Build release APK
@@ -109,3 +112,7 @@ jobs:
             app/build/outputs/apk/release/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.jks"

@@ -12,11 +12,11 @@ Line numbers refer to commit `c8ca401` (master after PR #28).
 | ID | Finding | Area | Severity | Status |
 |---|---|---|---|---|
 | [H1](#h1-adaptive-quality-stopped-a-second-after-every-start) | Adaptive quality stopped a second after every start | Service | High | **Fixed in this change** |
-| [H2](#h2-state-changing-get-requests-allow-cross-site-requests) | State-changing GET requests allow cross-site requests | Security | High | Open |
-| [H3](#h3-turning-dashboard-auth-off-exposes-the-rtsp-password) | Turning dashboard auth off exposes the RTSP password | Security | High | Open |
+| [H2](#h2-state-changing-get-requests-allow-cross-site-requests) | State-changing GET requests allow cross-site requests | Security | High | **Fixed** (`Sec-Fetch-Site` & `Origin: null` checks) |
+| [H3](#h3-turning-dashboard-auth-off-exposes-the-rtsp-password) | Turning dashboard auth off exposes the RTSP password | Security | High | **Fixed** |
 | [M1](#m1-max-resolution-restarts-the-stream-on-every-start-intent) | "Max" resolution restarts the stream on every start Intent | Service | Medium | Open |
-| [M2](#m2-an-empty-password-silently-turns-dashboard-auth-off) | An empty password silently turns dashboard auth off | Security | Medium | Open |
-| [M3](#m3-unvalidated-text-settings-can-break-status) | Unvalidated text settings can break `/status` | Web server | Medium | Open |
+| [M2](#m2-an-empty-password-silently-turns-dashboard-auth-off) | An empty password silently turns dashboard auth off | Security | Medium | **Fixed** |
+| [M3](#m3-unvalidated-text-settings-can-break-status) | Unvalidated text settings can break `/status` | Web server | Medium | Partially fixed (JSON escaping in `/status`) |
 | [M4](#m4-snapshots-are-compressed-on-the-render-thread) | Snapshots are compressed on the render thread and never recycled | Performance | Medium | Open |
 | [M5](#m5-event-storage-has-no-size-limit) | Event storage has no size limit | Storage | Medium | Open |
 | [M6](#m6-night-mode-can-flicker-and-trigger-motion-events) | Night mode can flicker the torch and trigger motion events | Detection | Medium | Open |
@@ -235,7 +235,7 @@ to the user.
 | L12 | Instrumented tests are compiled in CI but never run | `.github/workflows/ci.yml` | Add an emulator job (GitHub-hosted runners have KVM) or run them nightly |
 | L13 | `LiteRtObjectDetector` now wraps MediaPipe, not LiteRT | `LiteRtObjectDetector.kt` | Rename to `ObjectDetector` or `MediaPipeObjectDetector` |
 | L14 | Credentials are stored in plain `SharedPreferences` | `AppPreferences.kt` | Acceptable: excluded from backup and app-private. Revisit if the threat model changes |
-| L15 | The dashboard loads the Inter font from Google Fonts, so every viewer's browser contacts Google: an outside request in an app that promises no cloud, and a slow load on networks without internet access | `WebServer.kt` (`buildDashboardHtml`) | Use the system font stack, or serve the font from the app |
+| L15 | The dashboard loads the Inter font from Google Fonts, so every viewer's browser contacts Google: an outside request in an app that promises no cloud, and a slow load on networks without internet access | `WebServer.kt` (`buildDashboardHtml`) | **Fixed** — removed Google Fonts `<link>` and switched to the system font stack |
 
 ## Suggested order
 

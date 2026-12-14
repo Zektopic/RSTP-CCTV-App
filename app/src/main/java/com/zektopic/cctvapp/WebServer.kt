@@ -90,14 +90,27 @@ class WebServer(
     }
 
     override fun serve(session: IHTTPSession): Response {
-        return try {
+        val response = try {
             val headers = session.headers ?: emptyMap()
+            val uri = session.uri ?: ""
+            val isStateChanging = uri.startsWith("/action/") ||
+                uri.startsWith("/server/") ||
+                session.method == Method.POST ||
+                session.method == Method.PUT
 
             // Reject cross-site requests before doing any work. Without this, a page on
             // the internet can drive this server from inside the victim's LAN.
-            if (!WebAuth.isOriginAllowed(headers["origin"], headers["host"])) {
-                return newFixedLengthResponse(
-                    Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Cross-origin request rejected"
+            if (!WebAuth.isRequestAllowed(
+                    headers["origin"],
+                    headers["host"],
+                    headers["sec-fetch-site"],
+                    isStateChanging
+                )
+            ) {
+                return applySecurityHeaders(
+                    newFixedLengthResponse(
+                        Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Cross-origin request rejected"
+                    )
                 )
             }
 
@@ -105,7 +118,7 @@ class WebServer(
                     getWebAuthEnabled(), getUsername(), getPassword(), headers["authorization"]
                 )
             ) {
-                return unauthorized()
+                return applySecurityHeaders(unauthorized())
             }
 
             // Mutations should be POSTed. NanoHTTPD only populates `parameters` for a
@@ -120,6 +133,15 @@ class WebServer(
             android.util.Log.e("WebServer", "Request failed: ${session.uri}", e)
             newFixedLengthResponse(Response.Status.INTERNAL_ERROR, MIME_PLAINTEXT, "Internal Error")
         }
+        return applySecurityHeaders(response)
+    }
+
+    private fun applySecurityHeaders(response: Response): Response {
+        response.addHeader("X-Content-Type-Options", "nosniff")
+        response.addHeader("X-Frame-Options", "DENY")
+        response.addHeader("Referrer-Policy", "no-referrer")
+        response.addHeader("Cache-Control", "no-store")
+        return response
     }
 
     private fun unauthorized(): Response {
@@ -185,8 +207,19 @@ class WebServer(
         if (uri == "/action/set-auth") {
             val enabled = session.parameters["enabled"]?.get(0)?.toBoolean() ?: false
             val username = session.parameters["username"]?.get(0) ?: ""
-            val password = session.parameters["password"]?.get(0) ?: ""
-            onAuthUpdate(enabled, username, password)
+            val suppliedPassword = session.parameters["password"]?.get(0) ?: ""
+            // The dashboard password field is write-only and starts blank. Preserve the
+            // stored password when the user toggles RTSP auth or edits only the username,
+            // and reject empty credentials whenever either RTSP or dashboard auth is on.
+            val effectivePassword = if (suppliedPassword.isNotEmpty()) suppliedPassword else getPassword()
+            if ((enabled || getWebAuthEnabled()) && (username.isEmpty() || effectivePassword.isEmpty())) {
+                return newFixedLengthResponse(
+                    Response.Status.BAD_REQUEST,
+                    MIME_PLAINTEXT,
+                    "Username and password are required while authentication is enabled"
+                )
+            }
+            onAuthUpdate(enabled, username, effectivePassword)
             return newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "Auth Updated")
         }
 
@@ -257,29 +290,30 @@ class WebServer(
             val rtspUrl = buildRtspUrl()
             val json = """{
                 "streaming":$streaming,
-                "codec":"$codec",
-                "activeCodec":"${getActiveCodec()}",
-                "resolution":"$resolution",
+                "codec":"${escapeJson(codec)}",
+                "activeCodec":"${escapeJson(getActiveCodec())}",
+                "resolution":"${escapeJson(resolution)}",
                 "cameraRotation":${getCameraRotation()},
                 "flipHorizontal":${getFlipHorizontal()},
                 "flipVertical":${getFlipVertical()},
                 "authEnabled":$authEnabled,
+                "rtspAuthEnabled":$authEnabled,
                 "username":"${escapeJson(username)}",
                 "rtspUrl":"${escapeJson(rtspUrl)}",
                 "showTimestamp":${getShowTimestamp()},
                 "showDate":${getShowDate()},
-                "timestampPosition":"${getTimestampPosition()}",
-                "timestampSize":"${getTimestampSize()}",
+                "timestampPosition":"${escapeJson(getTimestampPosition())}",
+                "timestampSize":"${escapeJson(getTimestampSize())}",
                 "flashlightEnabled":${getFlashlightEnabled()},
                 "nightModeEnabled":${getNightModeEnabled()},
                 "forceSoftware":${getForceSoftware()},
-                "encoderImplementation":"${getEncoderImplementation()}",
-                "activeEncoderImplementation":"${getActiveEncoderImplementation()}",
+                "encoderImplementation":"${escapeJson(getEncoderImplementation())}",
+                "activeEncoderImplementation":"${escapeJson(getActiveEncoderImplementation())}",
                 "codecSupport":${getCodecSupportJson()},
                 "adaptiveQualityEnabled":${getAdaptiveQualityEnabled()},
                 "thermalStatus":${getThermalStatus()},
                 "qualityScalePercent":${getQualityScalePercent()},
-                "qualityTrigger":"${getQualityTrigger()}",
+                "qualityTrigger":"${escapeJson(getQualityTrigger())}",
                 "activeSnapshotIntervalMs":${getActiveSnapshotIntervalMs()},
                 "idleSnapshotIntervalMs":${getIdleSnapshotIntervalMs()},
                 "analysisWidth":${getAnalysisWidth()},
@@ -319,18 +353,16 @@ class WebServer(
         return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not Found")
     }
 
-    private fun escapeJson(s: String): String = s.replace("\\", "\\\\").replace("\"", "\\\"")
+    private fun escapeJson(s: String): String = WebAuth.escapeJson(s)
 
-    private fun buildRtspUrl(): String {
-        val authOn = getAuthEnabled()
-        val user = getUsername()
-        val pass = getPassword()
-        return if (authOn && user.isNotEmpty() && pass.isNotEmpty()) {
-            "rtsp://$user:$pass@$ipAddress:8554/stream"
-        } else {
-            "rtsp://$ipAddress:8554/stream"
-        }
-    }
+    /**
+     * Returns the RTSP stream URL without embedding credentials.
+     *
+     * Never expose the stored password in `/status` or the dashboard HTML: if dashboard
+     * authentication is turned off while RTSP authentication remains on, embedding
+     * credentials here would leak the RTSP password to anyone on the network.
+     */
+    private fun buildRtspUrl(): String = "rtsp://$ipAddress:8554/stream"
 
     private fun buildDashboardHtml(): String {
         // Everything interpolated below is escaped: the username and password are
@@ -345,7 +377,6 @@ class WebServer(
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
     <title>CCTV Dashboard — $safeIp</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
         
@@ -365,7 +396,7 @@ class WebServer(
         }
         
         body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
             background: var(--bg);
             color: var(--text);
             min-height: 100vh;
@@ -1283,7 +1314,11 @@ class WebServer(
             const username = document.getElementById('authUsername').value;
             const password = document.getElementById('authPassword').value;
             fetch('/action/set-auth?enabled=' + enabled + '&username=' + encodeURIComponent(username) + '&password=' + encodeURIComponent(password), POST)
-                .then(() => { showToast('Auth ' + (enabled ? 'enabled' : 'disabled')); fetchStatus(); });
+                .then(r => r.text().then(t => ({ ok: r.ok, text: t })))
+                .then(({ ok, text }) => {
+                    showToast(ok ? ('Auth ' + (enabled ? 'enabled' : 'disabled')) : (text || 'Failed to update auth'));
+                    fetchStatus();
+                });
         }
         
         function copyUrl(id) {

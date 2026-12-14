@@ -8,7 +8,7 @@ network watching or controlling it, and someone shipping a tampered app as an up
 | Who | Can | Defended by |
 |---|---|---|
 | A device on the same network | Reach ports 8554 (RTSP) and 8080 (dashboard and API) | Dashboard authentication on by default with a generated password; optional RTSP authentication |
-| A website someone on the LAN visits | Make that person's browser send requests to the phone | Cross-origin requests rejected by `Origin` check; **gap: see [H2](code-review.md#h2-state-changing-get-requests-allow-cross-site-requests)** |
+| A website someone on the LAN visits | Make that person's browser send requests to the phone | Cross-origin requests rejected by `Origin` check; state-changing endpoints also reject `Origin: null` and cross-site `Sec-Fetch-Site` headers |
 | Someone who can read network traffic | Read credentials and video, because RTSP and HTTP are plaintext | Out of scope for the app: use a trusted network, a VLAN or a VPN. HTTPS is on the roadmap |
 | Someone with a copy of an old signing key | Sign an APK that Android accepts as an update | Key replaced in 1.1.0 (see below) |
 | Another app on the phone | Read the app's files or settings | Android app sandbox; settings and snapshots are app-private and excluded from backup |
@@ -21,8 +21,11 @@ The app makes no outbound connections of its own. It serves the local network on
 |---|---|
 | HTTP Basic auth on every dashboard and API request, compared in constant time | `WebAuth.isAuthorized`, `WebServer.serve` |
 | A 16-character random password generated on first run (`SecureRandom`, about 93 bits) | `WebAuth.generatePassword`, `AppPreferences.seedCredentialsIfMissing` |
-| Cross-origin requests rejected using the `Origin` header | `WebAuth.isOriginAllowed` |
-| HTML escaping of everything settable over the network before it is put into the page | `WebAuth.escapeHtml` |
+| Cross-origin and CSRF requests rejected using `Origin` and `Sec-Fetch-Site` headers | `WebAuth.isOriginAllowed`, `WebAuth.isRequestAllowed` |
+| HTTP security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`) | `WebServer.applySecurityHeaders` |
+| RTSP password never exposed in `/status` or dashboard HTML; empty credentials rejected while auth is enabled | `WebServer.buildRtspUrl`, `WebServer.processRequest` |
+| HTML and JSON escaping of everything settable over the network before it is put into responses | `WebAuth.escapeHtml`, `WebAuth.escapeJson` |
+| Zero external requests from the dashboard (system font stack, no Google Fonts) | `WebServer.buildDashboardHtml` |
 | Event lookups by exact ID only, so no file paths come from requests | `EventStore` |
 | Settings, credentials and snapshots excluded from cloud backup and device transfer | `xml/backup_rules.xml`, `xml/data_extraction_rules.xml` |
 | Microphone, start on boot and start on launch all off by default | `AppPreferences` |
@@ -85,17 +88,16 @@ apksigner verify --print-certs app-release.apk
 
 ## Open security work
 
-From the [code review](code-review.md), in order:
+From the [code review](code-review.md):
 
-1. **[H2](code-review.md#h2-state-changing-get-requests-allow-cross-site-requests):** block
-   cross-site requests that arrive as `GET` or with `Origin: null`, using `Sec-Fetch-Site`.
-2. **[H3](code-review.md#h3-turning-dashboard-auth-off-exposes-the-rtsp-password):** stop
-   returning the password in `/status` and the dashboard.
-3. **[M2](code-review.md#m2-an-empty-password-silently-turns-dashboard-auth-off):** refuse
-   empty credentials while authentication is on.
-4. **[L5](code-review.md#low-priority):** mask the password in the app and mark the
+1. **[L5](code-review.md#low-priority):** mask the password in the app and mark the
    clipboard entry as sensitive.
-5. HTTPS for the dashboard (roadmap).
+2. HTTPS for the dashboard (roadmap).
+
+Previously open items **[H2](code-review.md#h2-state-changing-get-requests-allow-cross-site-requests)**,
+**[H3](code-review.md#h3-turning-dashboard-auth-off-exposes-the-rtsp-password)**,
+**[M2](code-review.md#m2-an-empty-password-silently-turns-dashboard-auth-off)**, and
+**[L15](code-review.md#low-priority)** have been addressed in `WebAuth` and `WebServer`.
 
 ## Reporting a vulnerability
 

@@ -20,6 +20,7 @@ jobs:
   build-and-test:
     name: Build & test
     runs-on: [self-hosted, manupa-hnx]
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
