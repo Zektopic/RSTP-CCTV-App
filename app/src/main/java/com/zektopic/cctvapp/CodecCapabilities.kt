@@ -51,6 +51,40 @@ object CodecCapabilities {
         }
     }
 
+    /**
+     * Queries MediaCodecList for the maximum video size reported by encoders for [codec].
+     *
+     * Returns `null` when capabilities cannot be queried cleanly, in which case the service
+     * relies on runtime step-down discovery when `prepareVideo` refuses a size.
+     */
+    fun maxVideoSize(codec: String): ResolutionLadder.Size? {
+        val mime = mimeFor(codec) ?: return null
+        return try {
+            val encoders = CodecUtil.getAllHardwareEncoders(mime)
+                .ifEmpty { CodecUtil.getAllSoftwareEncoders(mime) }
+            var best: ResolutionLadder.Size? = null
+            for (info in encoders) {
+                val caps = try {
+                    info.getCapabilitiesForType(mime)?.videoCapabilities
+                } catch (_: Throwable) {
+                    null
+                } ?: continue
+                val w = caps.supportedWidths?.upper ?: continue
+                val h = caps.supportedHeights?.upper ?: continue
+                if (w > 0 && h > 0) {
+                    val candidate = ResolutionLadder.Size(w, h)
+                    if (best == null || candidate.area > best.area) {
+                        best = candidate
+                    }
+                }
+            }
+            best
+        } catch (t: Throwable) {
+            android.util.Log.w("CodecCapabilities", "Could not query max video size for $codec", t)
+            null
+        }
+    }
+
     /** Renders [probe] as the JSON object /status embeds. */
     fun toJson(support: Map<String, CodecSupport>): String =
         support.entries.joinToString(prefix = "{", postfix = "}") { (codec, s) ->
