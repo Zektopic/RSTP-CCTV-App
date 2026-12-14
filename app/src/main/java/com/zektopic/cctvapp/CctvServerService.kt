@@ -425,7 +425,8 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             },
             getBatteryLevel = { getBatteryLevel() },
             getWifiStrength = { getWifiStrength() },
-            getWebAuthEnabled = { AppPreferences.getWebAuthEnabled(this) }
+            getWebAuthEnabled = { AppPreferences.getWebAuthEnabled(this) },
+            onRequestKeyframe = { requestKeyframe() }
         )
         webServer.start()
         snapshotHandler.post(snapshotRunnable)
@@ -551,13 +552,13 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
                 encoderImplementation = AppPreferences.getEncoderImplementation(this)
                 onMain { restartStreamIfRunning() }
             }
-            // Encoder tuning. Each of these can only take effect by preparing
-            // the encoder again, so they all restart an in-flight stream.
+            // Bitrate applies live to the running encoder without tearing down the RTSP session;
+            // FPS and keyframe interval require re-preparing MediaCodec.
             "bitrate_kbps" -> {
                 val requested = value.toIntOrNull() ?: AppPreferences.BITRATE_AUTO
                 AppPreferences.setBitrateKbps(this, requested)
                 bitrateKbps = AppPreferences.getBitrateKbps(this)
-                onMain { restartStreamIfRunning() }
+                onMain { applyLiveBitrate() }
             }
             "video_fps" -> {
                 val requested = value.toIntOrNull() ?: EncoderProfile.DEFAULT_FPS
@@ -710,6 +711,52 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
     private fun reapplyAdaptiveQualityAfterStart() {
         qualityPlan = AdaptiveQuality.UNRESTRICTED
         applyAdaptiveQuality()
+    }
+
+    /**
+     * Pushes a newly configured [bitrateKbps] to the live encoder without restarting
+     * the RTSP stream. Scales through any active [AdaptiveQuality] plan so thermal or
+     * battery throttling is still respected.
+     */
+    private fun applyLiveBitrate() {
+        if (!::rtspServerCamera.isInitialized || !rtspServerCamera.isStreaming) return
+        val resolvedKbps = EncoderProfile.resolveBitrateKbps(
+            width = videoWidth,
+            height = videoHeight,
+            fps = videoFps,
+            codec = activeCodec,
+            manualKbps = bitrateKbps.takeIf { it != AppPreferences.BITRATE_AUTO }
+        )
+        activeBitrateKbps = resolvedKbps
+        val targetKbps = AdaptiveQuality.scaleBitrateKbps(activeBitrateKbps, qualityPlan)
+        try {
+            rtspServerCamera.setVideoBitrateOnFly(EncoderProfile.kbpsToBps(targetKbps))
+            android.util.Log.d(
+                "CctvServerService",
+                "Live bitrate applied: base=$resolvedKbps kbit/s, target=$targetKbps kbit/s"
+            )
+        } catch (e: Exception) {
+            android.util.Log.w("CctvServerService", "Could not apply live bitrate", e)
+        }
+    }
+
+    /**
+     * Requests an immediate IDR keyframe from the running encoder so newly connected
+     * RTSP viewers or NVRs can decode without waiting for the next GOP boundary.
+     */
+    private fun requestKeyframe(): Boolean {
+        if (!::rtspServerCamera.isInitialized || !rtspServerCamera.isStreaming) return false
+        onMain {
+            if (::rtspServerCamera.isInitialized && rtspServerCamera.isStreaming) {
+                try {
+                    rtspServerCamera.requestKeyframe()
+                    android.util.Log.d("CctvServerService", "On-demand IDR keyframe requested")
+                } catch (e: Exception) {
+                    android.util.Log.w("CctvServerService", "Could not request keyframe", e)
+                }
+            }
+        }
+        return true
     }
 
     /**
@@ -954,34 +1001,31 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             return START_STICKY
         }
 
-        val newVideoCodec = intent?.getStringExtra("video_codec") ?: AppPreferences.getVideoCodec(this)
-        val newShowPreview = intent?.getBooleanExtra("show_preview", AppPreferences.getShowPreview(this)) ?: false
-        val newWidth = intent?.getIntExtra("width", AppPreferences.getVideoWidth(this)) ?: 640
-        val newHeight = intent?.getIntExtra("height", AppPreferences.getVideoHeight(this)) ?: 480
-        val newCameraRotation = intent?.getIntExtra("camera_rotation", AppPreferences.getCameraRotation(this))
-            ?: AppPreferences.getCameraRotation(this)
-        // Read from preferences, not the Intent: the app persists the choice before
-        // asking for a restart, and the four-way setting no longer fits a boolean extra.
+        // AppPreferences is the single source of truth for all service settings.
+        // Callers (MainActivity, BootReceiver, and the dashboard API) persist changes
+        // before signalling this service, eliminating drift between Intent extras and
+        // stored preferences.
+        val newVideoCodec = AppPreferences.getVideoCodec(this)
+        val newShowPreview = AppPreferences.getShowPreview(this)
+        val newWidth = AppPreferences.getVideoWidth(this)
+        val newHeight = AppPreferences.getVideoHeight(this)
+        val newCameraRotation = AppPreferences.getCameraRotation(this)
         val newEncoderImplementation = AppPreferences.getEncoderImplementation(this)
-        val newAuthEnabled = intent?.getBooleanExtra("auth_enabled", AppPreferences.getAuthEnabled(this)) ?: false
-        val newAuthUsername = intent?.getStringExtra("auth_username") ?: AppPreferences.getUsername(this)
-        val newAuthPassword = intent?.getStringExtra("auth_password") ?: AppPreferences.getPassword(this)
-        val newShowTimestamp = intent?.getBooleanExtra("show_timestamp", AppPreferences.getShowTimestamp(this)) ?: false
-        val newShowDate = intent?.getBooleanExtra("show_date", AppPreferences.getShowDate(this)) ?: false
-        val newTimestampPosition = intent?.getStringExtra("timestamp_position") ?: AppPreferences.getTimestampPosition(this)
-        val newTimestampSize = intent?.getStringExtra("timestamp_size") ?: AppPreferences.getTimestampSize(this)
-        val newDetectionEnabled = intent?.getBooleanExtra("detection_enabled", AppPreferences.getDetectionEnabled(this)) ?: false
-        val newMotionDetectionEnabled = intent?.getBooleanExtra("motion_detection_enabled", AppPreferences.getMotionDetectionEnabled(this)) ?: true
-        val newObjectDetectionEnabled = intent?.getBooleanExtra("object_detection_enabled", AppPreferences.getObjectDetectionEnabled(this)) ?: true
-        audioEnabled = intent?.getBooleanExtra("audio_enabled", AppPreferences.getAudioEnabled(this))
-            ?: AppPreferences.getAudioEnabled(this)
-        AppPreferences.setAudioEnabled(this, audioEnabled)
+        val newAuthEnabled = AppPreferences.getAuthEnabled(this)
+        val newAuthUsername = AppPreferences.getUsername(this)
+        val newAuthPassword = AppPreferences.getPassword(this)
+        val newShowTimestamp = AppPreferences.getShowTimestamp(this)
+        val newShowDate = AppPreferences.getShowDate(this)
+        val newTimestampPosition = AppPreferences.getTimestampPosition(this)
+        val newTimestampSize = AppPreferences.getTimestampSize(this)
+        val newDetectionEnabled = AppPreferences.getDetectionEnabled(this)
+        val newMotionDetectionEnabled = AppPreferences.getMotionDetectionEnabled(this)
+        val newObjectDetectionEnabled = AppPreferences.getObjectDetectionEnabled(this)
+        val newFlashlightEnabled = AppPreferences.getFlashlightEnabled(this)
+        val newNightModeEnabled = AppPreferences.getNightModeEnabled(this)
+        audioEnabled = AppPreferences.getAudioEnabled(this)
         motionDetector.updateSensitivity(AppPreferences.getMotionSensitivity(this))
 
-        // The live-applied advanced settings, re-read for the same reason as the encoder
-        // tuning below. "Reset advanced settings" in the app rewrites them all and then
-        // sends a start Intent, and without this the service kept the old capture
-        // cadence and adaptive policy until it was next created.
         loadCaptureProfile()
         flipHorizontal = AppPreferences.getFlipHorizontal(this)
         flipVertical = AppPreferences.getFlipVertical(this)
@@ -993,11 +1037,6 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
 
         applyForegroundServiceType()
 
-        // Encoder tuning is read straight from preferences rather than from Intent
-        // extras. Both writers -- the app's advanced section and the dashboard's
-        // /action/set-setting -- persist before asking for a restart, so preferences are
-        // the single source, and adding three more extras to every start Intent would
-        // only give the two paths a chance to disagree.
         val newBitrateKbps = AppPreferences.getBitrateKbps(this)
         val newVideoFps = AppPreferences.getVideoFps(this)
         val newKeyframeIntervalSeconds = AppPreferences.getKeyframeIntervalSeconds(this)
@@ -1007,39 +1046,50 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
              rtspServerCamera = RtspServerCamera2(openGlView, this, 8554)
         }
 
-        // If already streaming, check if we need to restart due to config change
+        // If already streaming, check if we need to restart due to config change.
+        // Bitrate updates apply live via setVideoBitrateOnFly and do not require a restart.
         if (rtspServerCamera.isStreaming) {
             val encoderChanged = videoCodec != newVideoCodec ||
                 videoWidth != newWidth ||
                 videoHeight != newHeight ||
                 cameraRotation != newCameraRotation ||
                 encoderImplementation != newEncoderImplementation ||
-                bitrateKbps != newBitrateKbps ||
                 videoFps != newVideoFps ||
                 keyframeIntervalSeconds != newKeyframeIntervalSeconds
             if (encoderChanged) {
                 rtspServerCamera.stopStream()
             } else {
+                if (bitrateKbps != newBitrateKbps) {
+                    bitrateKbps = newBitrateKbps
+                    applyLiveBitrate()
+                }
+                if (authEnabled != newAuthEnabled || authUsername != newAuthUsername || authPassword != newAuthPassword) {
+                    authEnabled = newAuthEnabled
+                    authUsername = newAuthUsername
+                    authPassword = newAuthPassword
+                    if (authEnabled && authUsername.isNotEmpty() && authPassword.isNotEmpty()) {
+                        rtspServerCamera.getStreamClient().setAuthorization(authUsername, authPassword)
+                    } else {
+                        rtspServerCamera.getStreamClient().setAuthorization("", "")
+                    }
+                }
                 if (showPreview != newShowPreview) {
                      showPreview = newShowPreview
                      updateOverlaySize()
                 }
-                // Update overlay settings even without full restart
+                // Update overlay, detection, and lighting settings without a full restart
                 showTimestamp = newShowTimestamp
                 showDate = newShowDate
                 timestampPosition = newTimestampPosition
                 timestampSize = newTimestampSize
-                AppPreferences.setShowTimestamp(this, showTimestamp)
-                AppPreferences.setShowDate(this, showDate)
-                AppPreferences.setTimestampPosition(this, timestampPosition)
-                AppPreferences.setTimestampSize(this, timestampSize)
                 detectionEnabled = newDetectionEnabled
                 motionDetectionEnabled = newMotionDetectionEnabled
                 objectDetectionEnabled = newObjectDetectionEnabled
-                AppPreferences.setDetectionEnabled(this, detectionEnabled)
-                AppPreferences.setMotionDetectionEnabled(this, motionDetectionEnabled)
-                AppPreferences.setObjectDetectionEnabled(this, objectDetectionEnabled)
+                flashlightEnabled = newFlashlightEnabled
+                nightModeEnabled = newNightModeEnabled
                 applyTimestampOverlay()
+                applyFlashlight()
+                updateNightModeSensor()
                 return START_STICKY
             }
         }
@@ -1052,48 +1102,25 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         bitrateKbps = newBitrateKbps
         videoFps = newVideoFps
         keyframeIntervalSeconds = newKeyframeIntervalSeconds
-        
-        // Persist the settings
-        AppPreferences.setVideoCodec(this, videoCodec)
-        AppPreferences.setResolution(this, videoWidth, videoHeight)
-        AppPreferences.setCameraRotation(this, cameraRotation)
 
-        // Update auth settings
         authEnabled = newAuthEnabled
         authUsername = newAuthUsername
         authPassword = newAuthPassword
-        AppPreferences.setAuthEnabled(this, authEnabled)
-        AppPreferences.setUsername(this, authUsername)
-        AppPreferences.setPassword(this, authPassword)
 
-        // Update overlay settings
         showTimestamp = newShowTimestamp
         showDate = newShowDate
         timestampPosition = newTimestampPosition
         timestampSize = newTimestampSize
-        AppPreferences.setShowTimestamp(this, showTimestamp)
-        AppPreferences.setShowDate(this, showDate)
-        AppPreferences.setTimestampPosition(this, timestampPosition)
-        AppPreferences.setTimestampSize(this, timestampSize)
 
         detectionEnabled = newDetectionEnabled
         motionDetectionEnabled = newMotionDetectionEnabled
         objectDetectionEnabled = newObjectDetectionEnabled
-        AppPreferences.setDetectionEnabled(this, detectionEnabled)
-        AppPreferences.setMotionDetectionEnabled(this, motionDetectionEnabled)
-        AppPreferences.setObjectDetectionEnabled(this, objectDetectionEnabled)
 
-        // Update flashlight & night mode settings
-        val newFlashlightEnabled = intent?.getBooleanExtra("flashlight_enabled", AppPreferences.getFlashlightEnabled(this)) ?: false
-        val newNightModeEnabled = intent?.getBooleanExtra("night_mode_enabled", AppPreferences.getNightModeEnabled(this)) ?: false
         flashlightEnabled = newFlashlightEnabled
         nightModeEnabled = newNightModeEnabled
-        AppPreferences.setFlashlightEnabled(this, flashlightEnabled)
-        AppPreferences.setNightModeEnabled(this, nightModeEnabled)
 
         if (showPreview != newShowPreview) {
              showPreview = newShowPreview
-             AppPreferences.setShowPreview(this, showPreview)
              updateOverlaySize()
         }
 

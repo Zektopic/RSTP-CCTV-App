@@ -906,26 +906,18 @@ class MainActivity : AppCompatActivity() {
     private fun restartServer() {
         if (!binding.switchServer.isChecked) return
 
-        val (width, height) = getSelectedResolution()
-        val intent = Intent(this, CctvServerService::class.java).apply {
-            putExtra("video_codec", binding.spinnerCodec.text.toString())
-            putExtra("show_preview", binding.switchPreview.isChecked)
-            putExtra("width", width)
-            putExtra("height", height)
-            putExtra("camera_rotation", AppPreferences.getCameraRotation(this@MainActivity))
-            putExtra("auth_enabled", binding.switchAuth.isChecked)
-            putExtra("auth_username", binding.editUsername.text.toString())
-            putExtra("auth_password", binding.editPassword.text.toString())
-            putExtra("show_timestamp", binding.switchTimestamp.isChecked)
-            putExtra("show_date", binding.switchDate.isChecked)
-            putExtra("timestamp_position", binding.spinnerOverlayPosition.text.toString())
-            putExtra("timestamp_size", binding.spinnerOverlaySize.text.toString())
-            putExtra("flashlight_enabled", binding.switchFlashlight.isChecked)
-            putExtra("night_mode_enabled", binding.switchNightMode.isChecked)
-            putExtra("detection_enabled", binding.switchDetectionEnabled.isChecked)
-            putExtra("motion_detection_enabled", binding.switchMotionDetection.isChecked)
-            putExtra("object_detection_enabled", binding.switchObjectDetection.isChecked)
+        // Persist any in-flight credential edits before signalling the service, since
+        // CctvServerService reads all settings authoritatively from AppPreferences.
+        val usernameText = binding.editUsername.text.toString()
+        val passwordText = binding.editPassword.text.toString()
+        if (usernameText != AppPreferences.getUsername(this)) {
+            AppPreferences.setUsername(this, usernameText)
         }
+        if (passwordText != AppPreferences.getPassword(this)) {
+            AppPreferences.setPassword(this, passwordText)
+        }
+
+        val intent = Intent(this, CctvServerService::class.java)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
@@ -951,9 +943,6 @@ class MainActivity : AppCompatActivity() {
             startService(intent)
         }
     }
-
-    private fun getSelectedResolution(): Pair<Int, Int> =
-        parseResolution(binding.spinnerResolution.text.toString())
 
     companion object {
         /** Sentinel meaning "ask the camera for its maximum"; resolved in the service. */

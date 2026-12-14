@@ -73,6 +73,7 @@ class WebServer(
     private val getBatteryLevel: () -> Int,
     private val getWifiStrength: () -> Int,
     private val getWebAuthEnabled: () -> Boolean,
+    private val onRequestKeyframe: () -> Boolean = { false },
     /**
      * Port to bind. Defaults to [PORT]; tests pass [EPHEMERAL_PORT] so they get a free
      * port from the OS instead of colliding with a [CctvServerService] already on 8080.
@@ -95,6 +96,7 @@ class WebServer(
             val uri = session.uri ?: ""
             val isStateChanging = uri.startsWith("/action/") ||
                 uri.startsWith("/server/") ||
+                uri == "/api/keyframe" ||
                 session.method == Method.POST ||
                 session.method == Method.PUT
 
@@ -167,6 +169,14 @@ class WebServer(
         if (uri == "/action/switch-camera") {
             onSwitchCamera()
             return newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "Switched")
+        }
+
+        if (uri == "/action/keyframe" || uri == "/api/keyframe") {
+            return if (onRequestKeyframe()) {
+                newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, "Keyframe requested")
+            } else {
+                newFixedLengthResponse(Response.Status.CONFLICT, MIME_PLAINTEXT, "Stream is not running")
+            }
         }
         
         if (uri == "/action/toggle-stream") {
@@ -774,6 +784,10 @@ class WebServer(
                     <svg viewBox="0 0 24 24"><path d="M20 4h-3.17L15 2H9L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-8 13c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
                     Flip Camera
                 </button>
+                <button class="btn" onclick="requestKeyframe()" title="Force an immediate IDR keyframe for faster NVR reconnect">
+                    <svg viewBox="0 0 24 24"><path d="M12.65 10A5.99 5.99 0 0 0 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 0 0 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg>
+                    Keyframe
+                </button>
             </div>
         </div>
         
@@ -1276,6 +1290,11 @@ class WebServer(
         function switchCamera() {
             fetch('/action/switch-camera', POST)
                 .then(() => showToast('Camera switched'));
+        }
+
+        function requestKeyframe() {
+            fetch('/action/keyframe', POST)
+                .then(r => r.ok ? showToast('IDR keyframe requested') : showToast('Stream is not running'));
         }
         
         function changeCodec(v) {

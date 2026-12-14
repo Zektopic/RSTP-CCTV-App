@@ -151,7 +151,15 @@ class WebServerAuthInstrumentedTest {
     @Test
     fun actionsRequireCredentials() {
         assertEquals(401, request("/action/toggle-stream").responseCode)
+        assertEquals(401, request("/action/keyframe").responseCode)
+        assertEquals(401, request("/api/keyframe").responseCode)
         assertEquals(401, request("/action/set-auth?enabled=true&username=x&password=y").responseCode)
+    }
+
+    @Test
+    fun keyframeReturnsConflictWhenNotStreaming() {
+        assertEquals(409, request("/action/keyframe", credentials = username to password).responseCode)
+        assertEquals(409, request("/api/keyframe", credentials = username to password).responseCode)
     }
 
     @Test
