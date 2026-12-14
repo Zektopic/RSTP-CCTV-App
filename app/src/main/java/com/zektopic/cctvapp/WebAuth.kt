@@ -131,7 +131,7 @@ object WebAuth {
     /**
      * Full cross-site request check combining `Origin` and `Sec-Fetch-Site`.
      *
-     * For state-changing requests (`/action/*`, `/server/*`, `POST`, `PUT`), this also:
+     * For state-changing requests (action endpoints, server endpoints, `POST`, `PUT`), this also:
      * - rejects `Origin: null` (sent by sandboxed iframes and `data:`/`file:` pages), and
      * - rejects any present `Sec-Fetch-Site` value other than `same-origin` or `none`
      *   (closing cross-site `GET` attacks via `<img>` or top-level navigation in browsers
