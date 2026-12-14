@@ -52,6 +52,13 @@
             android:name=".EventsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".BootActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@style/Theme.RTSPCCTVAPP.BootTrampoline" />
+
         <service android:name=".CctvServerService"
             android:exported="false"
             android:foregroundServiceType="camera|microphone" />

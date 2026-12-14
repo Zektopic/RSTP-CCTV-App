@@ -22,4 +22,10 @@
         <item name="android:statusBarColor">@color/teal_800</item>
         <item name="android:navigationBarColor">@color/surface_light</item>
     </style>
+
+    <style name="Theme.RTSPCCTVAPP.BootTrampoline" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowNoDisplay">false</item>
+    </style>
 </resources>

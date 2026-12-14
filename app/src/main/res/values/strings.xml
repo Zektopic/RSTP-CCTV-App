@@ -81,7 +81,8 @@
     <!-- Startup -->
     <string name="section_startup">Startup</string>
     <string name="start_on_boot">Start on boot</string>
-    <string name="start_on_boot_summary">Android may still block this for camera services</string>
+    <string name="start_on_boot_summary">Uses Display over other apps on Android 11+ to resume unattended after reboot; falls back to a notification otherwise</string>
+    <string name="allow_unattended_boot">Allow auto-start after reboot</string>
     <string name="auto_start_on_launch">Start when app opens</string>
 
     <!-- Audio -->
