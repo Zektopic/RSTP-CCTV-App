@@ -128,6 +128,32 @@ object WebAuth {
         return originHost == requestHost
     }
 
+    /**
+     * Full cross-site request check combining `Origin` and `Sec-Fetch-Site`.
+     *
+     * For state-changing requests (`/action/*`, `/server/*`, `POST`, `PUT`), this also:
+     * - rejects `Origin: null` (sent by sandboxed iframes and `data:`/`file:` pages), and
+     * - rejects any present `Sec-Fetch-Site` value other than `same-origin` or `none`
+     *   (closing cross-site `GET` attacks via `<img>` or top-level navigation in browsers
+     *   while still allowing non-browser clients like curl and NVRs, which omit it).
+     */
+    fun isRequestAllowed(
+        originHeader: String?,
+        hostHeader: String?,
+        secFetchSiteHeader: String?,
+        isStateChanging: Boolean
+    ): Boolean {
+        if (!isOriginAllowed(originHeader, hostHeader)) return false
+        if (isStateChanging) {
+            if (originHeader?.trim()?.equals("null", ignoreCase = true) == true) return false
+            val fetchSite = secFetchSiteHeader?.trim()?.lowercase()
+            if (!fetchSite.isNullOrEmpty() && fetchSite != "same-origin" && fetchSite != "none") {
+                return false
+            }
+        }
+        return true
+    }
+
     private fun hostFromOrigin(origin: String): String? {
         val withoutScheme = origin.substringAfter("://", missingDelimiterValue = "")
         if (withoutScheme.isEmpty()) return null
@@ -159,6 +185,33 @@ object WebAuth {
                 '"' -> builder.append("&quot;")
                 '\'' -> builder.append("&#39;")
                 else -> builder.append(character)
+            }
+        }
+        return builder.toString()
+    }
+
+    /**
+     * Escapes text for safe interpolation into a JSON string literal, including quotes,
+     * backslashes, and control characters (newlines, tabs, etc.).
+     */
+    fun escapeJson(value: String): String {
+        val builder = StringBuilder(value.length)
+        for (character in value) {
+            when (character) {
+                '\\' -> builder.append("\\\\")
+                '"' -> builder.append("\\\"")
+                '\b' -> builder.append("\\b")
+                '\u000C' -> builder.append("\\f")
+                '\n' -> builder.append("\\n")
+                '\r' -> builder.append("\\r")
+                '\t' -> builder.append("\\t")
+                else -> {
+                    if (character.code < 0x20) {
+                        builder.append(String.format(java.util.Locale.ROOT, "\\u%04x", character.code))
+                    } else {
+                        builder.append(character)
+                    }
+                }
             }
         }
         return builder.toString()

@@ -257,8 +257,10 @@ This app puts a camera on your network, and its defaults reflect that.
 | Control | Default | Notes |
 |---|---|---|
 | Dashboard authentication | **On** | HTTP Basic, with a strong password generated on first run |
-| RTSP authentication | Off | Enable under *Authentication* |
-| Cross-origin requests | **Rejected** | A website you visit can't drive the camera over your LAN |
+| RTSP authentication | Off | Enable under *Authentication*; password is never returned by `/status` or the dashboard |
+| Cross-origin & CSRF checks | **Enforced** | Cross-origin `Origin` headers, `Origin: null` on mutations, and cross-site `Sec-Fetch-Site` on `/action/*` are rejected |
+| HTTP security headers | **On** | Responses set `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` |
+| Zero external requests | **On** | The dashboard uses system fonts and makes no outbound requests (no Google Fonts or third-party CDNs) |
 | Cloud backup of credentials | **Excluded** | Preferences and snapshots are left out of Auto Backup and device transfer |
 | Microphone | **Off** | Only claimed when you turn audio on |
 | Start on boot | **Off** | Opt-in |
@@ -324,7 +326,7 @@ build tools.
 
 ### Reporting a vulnerability
 
-Please open a
+See [SECURITY.md](SECURITY.md) for the full disclosure policy, or open a
 [private security advisory](https://github.com/Zektopic/RSTP-CCTV-App/security/advisories/new)
 rather than a public issue.
 
@@ -338,7 +340,9 @@ Base URL: `http://<phone-ip>:8080`.
   Basic credentials and returns `401` without them.
 - **Methods.** State-changing endpoints accept `POST` (preferred) and `GET` (kept for
   existing scripts and NVR integrations).
-- **Origin checks.** Requests with a cross-origin `Origin` header get `403`.
+- **Origin & Fetch Metadata checks.** Cross-origin `Origin` headers get `403`. State-changing
+  endpoints (`/action/*`, `/server/*`, `POST`/`PUT`) also reject `Origin: null` and any
+  present `Sec-Fetch-Site` value other than `same-origin` or `none`.
 
 ```bash
 curl -u admin:<password> http://192.168.1.50:8080/status
