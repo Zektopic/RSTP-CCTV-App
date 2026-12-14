@@ -8,7 +8,7 @@ network watching or controlling it, and someone shipping a tampered app as an up
 | Who | Can | Defended by |
 |---|---|---|
 | A device on the same network | Reach ports 8554 (RTSP) and 8080 (dashboard and API) | Dashboard authentication on by default with a generated password; optional RTSP authentication |
-| A website someone on the LAN visits | Make that person's browser send requests to the phone | Cross-origin requests rejected by `Origin` check; state-changing endpoints also reject `Origin: null` and cross-site `Sec-Fetch-Site` headers |
+| A website someone on the LAN visits | Make that person's browser send requests to the phone | Cross-origin requests rejected by `Origin` check; state-changing endpoints reject `Origin: null` and cross-site `Sec-Fetch-Site`; unauthenticated requests reject non-local `Host` headers (DNS-rebinding guard) |
 | Someone who can read network traffic | Read credentials and video, because RTSP and HTTP are plaintext | Out of scope for the app: use a trusted network, a VLAN or a VPN. HTTPS is on the roadmap |
 | Someone with a copy of an old signing key | Sign an APK that Android accepts as an update | Key replaced in 1.1.0 (see below) |
 | Another app on the phone | Read the app's files or settings | Android app sandbox; settings and snapshots are app-private and excluded from backup |
@@ -22,6 +22,7 @@ The app makes no outbound connections of its own. It serves the local network on
 | HTTP Basic auth on every dashboard and API request, compared in constant time | `WebAuth.isAuthorized`, `WebServer.serve` |
 | A 16-character random password generated on first run (`SecureRandom`, about 93 bits) | `WebAuth.generatePassword`, `AppPreferences.seedCredentialsIfMissing` |
 | Cross-origin and CSRF requests rejected using `Origin` and `Sec-Fetch-Site` headers | `WebAuth.isOriginAllowed`, `WebAuth.isRequestAllowed` |
+| DNS-rebinding `Host` header guard (only IP literals, `localhost`, and `*.local` allowed while dashboard auth is off) | `WebAuth.isSafeUnauthenticatedHost`, `WebServer.serve` |
 | HTTP security headers (`X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`) | `WebServer.applySecurityHeaders` |
 | RTSP password never exposed in `/status` or dashboard HTML; empty credentials rejected while auth is enabled | `WebServer.buildRtspUrl`, `WebServer.processRequest` |
 | HTML and JSON escaping of everything settable over the network before it is put into responses | `WebAuth.escapeHtml`, `WebAuth.escapeJson` |

@@ -114,6 +114,19 @@ class WebServer(
                 )
             }
 
+            // When dashboard authentication is turned off, reject non-local Host headers
+            // (anything other than an IP literal, localhost, or *.local) to blunt
+            // DNS-rebinding attacks from external web pages.
+            if (!getWebAuthEnabled() && !WebAuth.isSafeUnauthenticatedHost(headers["host"])) {
+                return applySecurityHeaders(
+                    newFixedLengthResponse(
+                        Response.Status.FORBIDDEN,
+                        MIME_PLAINTEXT,
+                        "Use the device IP address, or enable dashboard authentication"
+                    )
+                )
+            }
+
             if (!WebAuth.isAuthorized(
                     getWebAuthEnabled(), getUsername(), getPassword(), headers["authorization"]
                 )
