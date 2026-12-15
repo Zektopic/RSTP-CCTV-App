@@ -11,6 +11,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.Socket
 import java.net.URL
 import java.util.Base64
 
@@ -171,6 +172,39 @@ class WebServerAuthInstrumentedTest {
     fun everythingIsOpenWhenAuthIsDisabled() {
         authEnabled = false
         assertEquals(200, request("/status").responseCode)
+    }
+
+    @Test
+    fun externalHostHeaderIsRejectedWhenAuthIsDisabled() {
+        authEnabled = false
+        val statusLine = sendRawGet("/status", "evil.example:$port")
+        assertTrue("expected 403 for external Host header, got: $statusLine", statusLine.contains("403"))
+    }
+
+    @Test
+    fun externalHostHeaderIsAllowedWhenAuthIsEnabledWithCredentials() {
+        authEnabled = true
+        val encoded = Base64.getEncoder().encodeToString("$username:$password".toByteArray())
+        val statusLine = sendRawGet("/status", "camera.example:$port", authHeader = "Basic $encoded")
+        assertTrue("expected 200 with valid Basic auth, got: $statusLine", statusLine.contains("200"))
+    }
+
+    private fun sendRawGet(path: String, hostHeader: String, authHeader: String? = null): String {
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 5_000
+            val out = socket.getOutputStream()
+            val req = buildString {
+                append("GET ").append(path).append(" HTTP/1.1\r\n")
+                append("Host: ").append(hostHeader).append("\r\n")
+                if (authHeader != null) {
+                    append("Authorization: ").append(authHeader).append("\r\n")
+                }
+                append("Connection: close\r\n\r\n")
+            }
+            out.write(req.toByteArray(Charsets.UTF_8))
+            out.flush()
+            return socket.getInputStream().bufferedReader().readLine() ?: ""
+        }
     }
 
     @Test
