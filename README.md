@@ -368,6 +368,7 @@ curl -u admin:<password> -X POST \
 |---|---|
 | `POST /action/toggle-stream` | — |
 | `POST /action/switch-camera` | — |
+| `POST /action/keyframe` (alias `/api/keyframe`) | — (requests an immediate IDR keyframe; returns `409` if not streaming) |
 | `POST /action/set-codec` | `codec=H264\|H265\|AV1` |
 | `POST /action/set-resolution` | `w=<int>&h=<int>` (`0x0` = camera maximum) |
 | `POST /action/set-setting` | `key=<key>&value=<value>`, keys below |
