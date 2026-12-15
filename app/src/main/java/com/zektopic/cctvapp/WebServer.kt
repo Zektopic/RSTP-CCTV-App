@@ -75,6 +75,9 @@ class WebServer(
     private val getWebAuthEnabled: () -> Boolean,
     private val getActiveResolution: () -> String = { "" },
     private val getEncoderMaxResolution: () -> String = { "" },
+    private val getPipelineState: () -> String = { "idle" },
+    private val getWatchdogRestarts: () -> Int = { 0 },
+    private val getLastPipelineError: () -> String = { "" },
     /**
      * Port to bind. Defaults to [PORT]; tests pass [EPHEMERAL_PORT] so they get a free
      * port from the OS instead of colliding with a [CctvServerService] already on 8080.
@@ -112,6 +115,19 @@ class WebServer(
                 return applySecurityHeaders(
                     newFixedLengthResponse(
                         Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Cross-origin request rejected"
+                    )
+                )
+            }
+
+            // When dashboard authentication is turned off, reject non-local Host headers
+            // (anything other than an IP literal, localhost, or *.local) to blunt
+            // DNS-rebinding attacks from external web pages.
+            if (!getWebAuthEnabled() && !WebAuth.isSafeUnauthenticatedHost(headers["host"])) {
+                return applySecurityHeaders(
+                    newFixedLengthResponse(
+                        Response.Status.FORBIDDEN,
+                        MIME_PLAINTEXT,
+                        "Use the device IP address, or enable dashboard authentication"
                     )
                 )
             }
@@ -333,7 +349,10 @@ class WebServer(
                 "objectDetectorReady":${getObjectDetectorReady()},
                 "batteryLevel":${getBatteryLevel()},
                 "wifiStrength":${getWifiStrength()},
-                "webAuthEnabled":${getWebAuthEnabled()}
+                "webAuthEnabled":${getWebAuthEnabled()},
+                "pipelineState":"${escapeJson(getPipelineState())}",
+                "watchdogRestarts":${getWatchdogRestarts()},
+                "lastPipelineError":"${escapeJson(getLastPipelineError())}"
             }""".trimIndent()
             return newFixedLengthResponse(Response.Status.OK, "application/json", json)
         }

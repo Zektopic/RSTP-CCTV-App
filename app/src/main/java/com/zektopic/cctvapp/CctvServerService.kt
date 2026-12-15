@@ -54,6 +54,9 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         /** How often the thermal/battery policy is re-evaluated. */
         private const val ADAPTIVE_REEVALUATION_INTERVAL_MS = 60_000L
 
+        /** How often the stream stall/recovery watchdog ticks. */
+        private const val WATCHDOG_TICK_INTERVAL_MS = 1_000L
+
         /** How long after the last /shot.jpg we keep treating a viewer as present. */
         private const val VIEWER_IDLE_TIMEOUT_MS = 10_000L
 
@@ -66,6 +69,25 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
     private lateinit var webServer: WebServer
     private lateinit var windowManager: WindowManager
     private var isSurfaceCreated = false
+
+    private val streamWatchdog = StreamWatchdog()
+    private val watchdogHandler = Handler(Looper.getMainLooper())
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            val streaming = ::rtspServerCamera.isInitialized && rtspServerCamera.isStreaming
+            if (streamWatchdog.tick(android.os.SystemClock.elapsedRealtime(), streaming)
+                == StreamWatchdog.Action.RESTART_STREAM
+            ) {
+                android.util.Log.w(
+                    "CctvServerService",
+                    "Watchdog rebuilding stream (attempt #${streamWatchdog.restartCount}, lastError=${streamWatchdog.lastError})"
+                )
+                rebuildStreamForWatchdog()
+            }
+            watchdogHandler.postDelayed(this, WATCHDOG_TICK_INTERVAL_MS)
+        }
+    }
+    private var cameraAvailabilityCallback: CameraManager.AvailabilityCallback? = null
 
     // These are read and written from both the main thread and NanoHTTPD worker
     // threads, so every one of them has to be @Volatile.
@@ -333,6 +355,7 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             },
             onStopStream = {
                 onMain {
+                    streamWatchdog.onUserStop()
                     if (::rtspServerCamera.isInitialized && rtspServerCamera.isStreaming) {
                         rtspServerCamera.stopStream()
                     }
@@ -436,9 +459,14 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             },
             getBatteryLevel = { getBatteryLevel() },
             getWifiStrength = { getWifiStrength() },
-            getWebAuthEnabled = { AppPreferences.getWebAuthEnabled(this) }
+            getWebAuthEnabled = { AppPreferences.getWebAuthEnabled(this) },
+            getPipelineState = { streamWatchdog.state.wireName },
+            getWatchdogRestarts = { streamWatchdog.restartCount },
+            getLastPipelineError = { streamWatchdog.lastError }
         )
         webServer.start()
+        registerCameraAvailabilityCallback()
+        watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_TICK_INTERVAL_MS)
         snapshotHandler.post(snapshotRunnable)
         retentionHandler.post(retentionRunnable)
         adaptiveHandler.post(adaptiveRunnable)
@@ -757,6 +785,46 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         }
     }
 
+    private fun rebuildStreamForWatchdog() {
+        if (!isSurfaceCreated) return
+        if (::rtspServerCamera.isInitialized) {
+            try {
+                if (rtspServerCamera.isStreaming) {
+                    rtspServerCamera.stopStream()
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("CctvServerService", "Error stopping stalled stream during watchdog rebuild", e)
+            }
+        }
+        startStream()
+    }
+
+    private fun registerCameraAvailabilityCallback() {
+        try {
+            val cameraManager = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+            val callback = object : CameraManager.AvailabilityCallback() {
+                override fun onCameraAvailable(cameraId: String) {
+                    streamWatchdog.onCameraAvailable(android.os.SystemClock.elapsedRealtime())
+                }
+            }
+            cameraManager.registerAvailabilityCallback(callback, watchdogHandler)
+            cameraAvailabilityCallback = callback
+        } catch (e: Exception) {
+            android.util.Log.w("CctvServerService", "Could not register camera availability callback", e)
+        }
+    }
+
+    private fun unregisterCameraAvailabilityCallback() {
+        val callback = cameraAvailabilityCallback ?: return
+        cameraAvailabilityCallback = null
+        try {
+            val cameraManager = getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            cameraManager?.unregisterAvailabilityCallback(callback)
+        } catch (e: Exception) {
+            android.util.Log.w("CctvServerService", "Could not unregister camera availability callback", e)
+        }
+    }
+
     private fun hasPermission(permission: String): Boolean =
         androidx.core.content.ContextCompat.checkSelfPermission(this, permission) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -917,6 +985,7 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SERVER) {
+            streamWatchdog.onUserStop()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -1123,6 +1192,7 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
 
     private fun startStream() {
         if (!isSurfaceCreated || !openGlView.holder.surface.isValid) return
+        streamWatchdog.onStartRequested(android.os.SystemClock.elapsedRealtime())
         
         try {
             if (!::rtspServerCamera.isInitialized) {
@@ -1179,10 +1249,12 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
 
                 if (!started) {
                     activeBitrateKbps = 0
+                    streamWatchdog.onError("Encoder prepareVideo failed", android.os.SystemClock.elapsedRealtime())
                     android.util.Log.e("CctvServerService", "Encoder preparation failed for all codecs and sizes.")
                 }
             }
         } catch (e: Exception) {
+            streamWatchdog.onError(e.message ?: e.javaClass.simpleName, android.os.SystemClock.elapsedRealtime())
             e.printStackTrace()
         }
     }
@@ -1274,6 +1346,7 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
                     )
                 }
                 rtspServerCamera.startStream()
+                streamWatchdog.onStreamStarted(android.os.SystemClock.elapsedRealtime())
                 applyTimestampOverlay()
                 reapplyAdaptiveQualityAfterStart()
                 return true
@@ -1450,6 +1523,9 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
 
     override fun onDestroy() {
         super.onDestroy()
+        streamWatchdog.onUserStop()
+        watchdogHandler.removeCallbacks(watchdogRunnable)
+        unregisterCameraAvailabilityCallback()
         snapshotHandler.removeCallbacks(snapshotRunnable)
         retentionHandler.removeCallbacks(retentionRunnable)
         timestampHandler.removeCallbacks(timestampRunnable)
@@ -1571,18 +1647,24 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
     }
 
     override fun onConnectionSuccess() {
+        streamWatchdog.onMediaActivity(android.os.SystemClock.elapsedRealtime())
         android.util.Log.d("CctvServerService", "Connection success")
     }
 
     override fun onConnectionFailed(reason: String) {
+        streamWatchdog.onError(reason, android.os.SystemClock.elapsedRealtime())
         android.util.Log.e("CctvServerService", "Connection failed: $reason")
     }
 
     override fun onNewBitrate(bitrate: Long) {
+        if (bitrate > 0L) {
+            streamWatchdog.onMediaActivity(android.os.SystemClock.elapsedRealtime())
+        }
         android.util.Log.d("CctvServerService", "New bitrate: $bitrate")
     }
 
     override fun onDisconnect() {
+        streamWatchdog.onViewerDisconnected(android.os.SystemClock.elapsedRealtime())
         android.util.Log.d("CctvServerService", "Disconnected")
     }
 

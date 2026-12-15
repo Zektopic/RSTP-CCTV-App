@@ -212,6 +212,42 @@ class WebAuthTest {
         assertTrue(WebAuth.isRequestAllowed("null", "192.168.1.5:8080", null, isStateChanging = false))
     }
 
+    // --- isSafeUnauthenticatedHost (DNS rebinding guard) ---
+
+    @Test
+    fun `unauthenticated host guard allows ipv4, ipv6, localhost, and dot-local`() {
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("192.168.1.5"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("192.168.1.5:8080"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("127.0.0.1:8080"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("10.0.0.1:80"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("localhost"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("LOCALHOST:8080"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("camera.local"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("front-door.cam.local:8080"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("[::1]"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("[::1]:8080"))
+        assertTrue(WebAuth.isSafeUnauthenticatedHost("[fe80::1]:8080"))
+    }
+
+    @Test
+    fun `unauthenticated host guard rejects external domains and malformed hosts`() {
+        assertFalse(WebAuth.isSafeUnauthenticatedHost(null))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost(""))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("evil.example"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("evil.example:8080"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("192.168.1.5.evil.example:8080"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("camera.local.evil.example"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost(".local"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("-bad.local"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("999.1.1.1:8080"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("192.168.1:8080"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("192.168.01.5:8080"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("192.168.1.5:0"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("192.168.1.5:99999"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("192.168.1.5:abc"))
+        assertFalse(WebAuth.isSafeUnauthenticatedHost("[not-ipv6]:8080"))
+    }
+
     // --- escapeJson ---
 
     @Test
