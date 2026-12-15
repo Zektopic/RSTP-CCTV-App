@@ -14,15 +14,25 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Version name for a manual release (e.g. 1.2.0)"
+        description: "Version name for a manual release (e.g. 1.2.0 or 1.2.0-rc.1)"
         required: true
         default: "0.0.0-manual"
+      draft:
+        description: "Publish as a draft release (review before publishing)"
+        type: boolean
+        required: false
+        default: false
+      prerelease:
+        description: "Mark as a pre-release (auto-enabled for versions containing '-')"
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   release:
     name: Build & publish release APK
     runs-on: [self-hosted, manupa-hnx]
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: write # Required for creating a release
 
@@ -54,6 +64,8 @@ jobs:
         id: version
         env:
           INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
@@ -64,6 +76,18 @@ jobs:
           # run_number is monotonic per workflow, which is what Android needs to
           # recognise a build as newer than the one already installed.
           echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+          IS_DRAFT="false"
+          if [ "${INPUT_DRAFT}" = "true" ]; then
+            IS_DRAFT="true"
+          fi
+          echo "is_draft=${IS_DRAFT}" >> "$GITHUB_OUTPUT"
+
+          IS_PRERELEASE="false"
+          if [ "${INPUT_PRERELEASE}" = "true" ] || [[ "${VERSION}" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Run tests before releasing
         run: ./gradlew testDebugUnitTest --stacktrace
@@ -105,8 +129,8 @@ jobs:
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', steps.version.outputs.version_name) }}
           name: Release ${{ steps.version.outputs.version_name }}
-          draft: false
-          prerelease: false
+          draft: ${{ steps.version.outputs.is_draft == 'true' }}
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
           generate_release_notes: true
           files: |
             app/build/outputs/apk/release/*.apk
