@@ -536,6 +536,19 @@ number, so every release installs over the previous one.
 > `master-SNAPSHOT` coordinates: a moving snapshot once upgraded RootEncoder underneath
 > the project and broke a build whose CI had already passed.
 
+### Verifying on a real device
+
+With the server streaming on a phone and `curl`, `ffprobe`, and `ffmpeg` installed on your
+computer, run the end-to-end verification script over Wi-Fi or USB:
+
+```bash
+# Over Wi-Fi (checks /status, 401/403 security controls, /shot.jpg, and RTSP over TCP + UDP)
+tools/verify_stream.sh 192.168.1.50 admin:<password>
+
+# Over USB using adb port forwarding (TCP only)
+tools/verify_stream.sh --adb admin:<password>
+```
+
 ---
 
 ## Troubleshooting

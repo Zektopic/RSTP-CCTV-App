@@ -355,6 +355,15 @@
                     android:text="@string/start_on_boot_summary"
                     android:textAppearance="@style/TextAppearance.Material3.BodySmall" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btn_allow_unattended_boot"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/allow_unattended_boot"
+                    android:visibility="gone" />
+
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switch_auto_start"
                     android:layout_width="match_parent"

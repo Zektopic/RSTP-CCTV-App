@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
 import android.widget.CompoundButton
@@ -626,6 +627,14 @@ class MainActivity : AppCompatActivity() {
         binding.switchAudio.isChecked = AppPreferences.getAudioEnabled(this)
         binding.switchStartOnBoot.isChecked = AppPreferences.getStartOnBoot(this)
         binding.switchAutoStart.isChecked = AppPreferences.getAutoStartOnLaunch(this)
+        updateUnattendedBootButton()
+    }
+
+    private fun updateUnattendedBootButton() {
+        val needsOverlayForBoot = Build.VERSION.SDK_INT >= BootPolicy.TRAMPOLINE_MIN_SDK &&
+            AppPreferences.getStartOnBoot(this) &&
+            !Settings.canDrawOverlays(this)
+        binding.btnAllowUnattendedBoot.visibility = if (needsOverlayForBoot) View.VISIBLE else View.GONE
     }
 
     private fun setAuthFieldsEnabled(enabled: Boolean) {
@@ -841,6 +850,15 @@ class MainActivity : AppCompatActivity() {
 
         binding.switchStartOnBoot.setOnUserCheckedChangeListener { isChecked ->
             AppPreferences.setStartOnBoot(this, isChecked)
+            updateUnattendedBootButton()
+        }
+
+        binding.btnAllowUnattendedBoot.setOnClickListener {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
         }
 
         binding.switchAutoStart.setOnUserCheckedChangeListener { isChecked ->
