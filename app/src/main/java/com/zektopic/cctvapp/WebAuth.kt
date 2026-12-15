@@ -154,6 +154,90 @@ object WebAuth {
         return true
     }
 
+    /**
+     * Checks whether a `Host` header refers to a local/IP address rather than an external
+     * domain name.
+     *
+     * Used when dashboard authentication is disabled to block DNS-rebinding attacks, where
+     * an attacker-controlled domain resolves to the phone's LAN IP so a victim's browser
+     * sends same-origin requests with `Host: attacker.example:8080`.
+     *
+     * Allows IPv4 literals, bracketed IPv6 literals, `localhost`, and `*.local` mDNS names
+     * (each with an optional valid `:port`).
+     */
+    fun isSafeUnauthenticatedHost(hostHeader: String?): Boolean {
+        val raw = hostHeader?.trim()?.lowercase() ?: return false
+        if (raw.isEmpty()) return false
+
+        val host = extractHostWithoutPort(raw) ?: return false
+        if (host == "localhost") return true
+        if (isMdnsLocalHost(host)) return true
+        if (isIpv4Literal(host)) return true
+        if (isBracketedIpv6Literal(host)) return true
+        return false
+    }
+
+    private fun extractHostWithoutPort(rawHost: String): String? {
+        if (rawHost.startsWith("[")) {
+            val closeBracket = rawHost.indexOf(']')
+            if (closeBracket <= 1) return null
+            val hostPart = rawHost.substring(0, closeBracket + 1)
+            val rest = rawHost.substring(closeBracket + 1)
+            if (rest.isEmpty()) return hostPart
+            if (!rest.startsWith(":")) return null
+            return if (isValidPort(rest.substring(1))) hostPart else null
+        }
+        val colon = rawHost.indexOf(':')
+        if (colon < 0) return rawHost
+        // Multiple colons without brackets is not a valid HTTP Host header.
+        if (rawHost.indexOf(':', colon + 1) >= 0) return null
+        val port = rawHost.substring(colon + 1)
+        return if (isValidPort(port)) rawHost.substring(0, colon) else null
+    }
+
+    private fun isValidPort(port: String): Boolean {
+        if (port.isEmpty() || port.length > 5) return false
+        if (!port.all { it in '0'..'9' }) return false
+        val value = port.toIntOrNull() ?: return false
+        return value in 1..65535
+    }
+
+    private fun isMdnsLocalHost(host: String): Boolean {
+        if (!host.endsWith(".local")) return false
+        val prefix = host.removeSuffix(".local")
+        if (prefix.isEmpty()) return false
+        val labels = prefix.split('.')
+        return labels.all { label ->
+            label.isNotEmpty() &&
+                label.length <= 63 &&
+                !label.startsWith('-') &&
+                !label.endsWith('-') &&
+                label.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
+        }
+    }
+
+    private fun isIpv4Literal(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            if (part.isEmpty() || part.length > 3) return false
+            if (!part.all { it in '0'..'9' }) return false
+            if (part.length > 1 && part.startsWith('0')) return false
+            val value = part.toIntOrNull() ?: return false
+            value in 0..255
+        }
+    }
+
+    private fun isBracketedIpv6Literal(host: String): Boolean {
+        if (!host.startsWith("[") || !host.endsWith("]")) return false
+        val inner = host.substring(1, host.length - 1)
+        if (inner.isEmpty() || !inner.contains(':')) return false
+        // Allow optional percent-encoded zone id (e.g. [fe80::1%25wlan0]).
+        val addrPart = inner.substringBefore('%')
+        if (addrPart.isEmpty() || !addrPart.contains(':')) return false
+        return addrPart.all { it in '0'..'9' || it in 'a'..'f' || it == ':' || it == '.' }
+    }
+
     private fun hostFromOrigin(origin: String): String? {
         val withoutScheme = origin.substringAfter("://", missingDelimiterValue = "")
         if (withoutScheme.isEmpty()) return null
