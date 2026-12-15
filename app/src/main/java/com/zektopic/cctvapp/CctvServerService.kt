@@ -93,6 +93,9 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
     // threads, so every one of them has to be @Volatile.
     @Volatile private var videoWidth = 640
     @Volatile private var videoHeight = 480
+    /** Resolution currently negotiated with the encoder (may be stepped down from requested). */
+    @Volatile private var activeWidth = 640
+    @Volatile private var activeHeight = 480
     @Volatile private var videoCodec = "H264"
     /** Clockwise rotation applied to the encoded stream (0, 90, 180 or 270). */
     @Volatile private var cameraRotation = 0
@@ -380,6 +383,14 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             },
             getCurrentResolution = { 
                 if (videoWidth == 0 && videoHeight == 0) "0x0" else "${videoWidth}x${videoHeight}"
+            },
+            getActiveResolution = {
+                if (activeWidth > 0 && activeHeight > 0) "${activeWidth}x${activeHeight}" else ""
+            },
+            getEncoderMaxResolution = {
+                val cap = AppPreferences.getEncoderMaxResolution(this, activeCodec)
+                    ?: CodecCapabilities.maxVideoSize(activeCodec)
+                cap?.label() ?: ""
             },
             getCameraRotation = { cameraRotation },
             getFlipHorizontal = { flipHorizontal },
@@ -1189,26 +1200,12 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             }
             
             if (!rtspServerCamera.isStreaming) {
-                // Resolve max resolution if needed
-                if (videoWidth == 0 || videoHeight == 0) {
-                    val maxRes = getMaxCameraResolution()
-                    videoWidth = maxRes.first
-                    videoHeight = maxRes.second
-                    android.util.Log.d("CctvServerService", "Max resolution detected: ${videoWidth}x${videoHeight}")
+                val supportedSizes = getSupportedCameraSizes()
+                val requestedSize = if (videoWidth == 0 || videoHeight == 0) {
+                    null
+                } else {
+                    ResolutionLadder.Size(videoWidth, videoHeight)
                 }
-
-                // Bitrate, frame rate and keyframe interval all live in EncoderProfile
-                // so the arithmetic is unit tested rather than inlined here. Passing
-                // videoCodec in matters: H.265 and AV1 reach the same picture at a
-                // noticeably lower bitrate than H.264.
-                val resolvedKbps = EncoderProfile.resolveBitrateKbps(
-                    width = videoWidth,
-                    height = videoHeight,
-                    fps = videoFps,
-                    codec = videoCodec,
-                    manualKbps = bitrateKbps.takeIf { it != AppPreferences.BITRATE_AUTO }
-                )
-                val bitrate = EncoderProfile.kbpsToBps(resolvedKbps)
 
                 // Audio is opt-in. Recording it forces the microphone foreground-service
                 // type and the RECORD_AUDIO grant; a camera-only stream needs neither.
@@ -1219,43 +1216,11 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
                 }
 
                 // Check and set Codec
-                val selectedCodec = when (videoCodec) {
-                    "H265" -> VideoCodec.H265
-                    "AV1" -> VideoCodec.AV1
-                    // "VP9" was offered in both UIs but silently fell back to H.264.
-                    // It is gone from the pickers; this branch only catches stale prefs.
-                    else -> VideoCodec.H264
+                val normalizedCodec = when (videoCodec.uppercase()) {
+                    "H265" -> "H265"
+                    "AV1" -> "AV1"
+                    else -> "H264"
                 }
-                
-                rtspServerCamera.setVideoCodec(selectedCodec)
-                android.util.Log.d("CctvServerService", "Selected codec: $selectedCodec ($videoCodec)")
-
-                // The user's choice is only honoured if the device has that kind of
-                // encoder for this codec. Asking for HARDWARE on a device with only a
-                // software AV1 encoder would fail prepareVideo and drop the stream all
-                // the way to H.264, losing the codec as well as the implementation.
-                // Falling back to AUTO keeps the codec and gives up only the preference.
-                val support = codecSupport[videoCodec.uppercase()] ?: CodecSupport.NONE
-                val effectiveImplementation = when {
-                    support.supports(encoderImplementation) -> encoderImplementation
-                    support.available -> {
-                        android.util.Log.w(
-                            "CctvServerService",
-                            "No $encoderImplementation encoder for $videoCodec; using AUTO"
-                        )
-                        EncoderImplementation.AUTO
-                    }
-                    // Nothing known about this codec -- either it is genuinely
-                    // unsupported or the probe failed. Try the user's choice anyway
-                    // rather than pre-emptively overriding it; prepareVideo is the
-                    // authority and the existing fallback handles a refusal.
-                    else -> encoderImplementation
-                }
-
-                val codecType = codecTypeFor(effectiveImplementation)
-                rtspServerCamera.forceCodecType(codecType, codecType)
-                activeEncoderImplementation = effectiveImplementation
-                android.util.Log.d("CctvServerService", "Codec type: $codecType")
 
                 // Set authentication
                 if (authEnabled && authUsername.isNotEmpty() && authPassword.isNotEmpty()) {
@@ -1270,67 +1235,129 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
                 // depends on the rotation, and a rotation change comes through here.
                 applyFlip()
 
-                // The five-argument overload is (w, h, fps, bitrate, rotation) and
-                // hard-codes a 2 second keyframe interval internally. The six-argument
-                // one takes the interval explicitly -- that extra argument is the whole
-                // reason for switching overloads, so keep the rotation argument last.
-                if (rtspServerCamera.prepareVideo(
-                        videoWidth, videoHeight, videoFps, bitrate, keyframeIntervalSeconds, cameraRotation
+                // Try stepping down sizes for the requested codec FIRST before falling
+                // back to H.264, so an encoder dimension limit does not silently drop
+                // H.265 or AV1.
+                var started = tryPrepareWithLadder(normalizedCodec, supportedSizes, requestedSize)
+                if (!started && normalizedCodec != "H264") {
+                    android.util.Log.w(
+                        "CctvServerService",
+                        "All candidate sizes failed for $normalizedCodec, falling back to H264"
                     )
-                ) {
-                    rtspServerCamera.startStream()
-                    streamWatchdog.onStreamStarted(android.os.SystemClock.elapsedRealtime())
-                    applyTimestampOverlay()
-                    activeCodec = videoCodec
-                    activeBitrateKbps = resolvedKbps
-                    // prepareVideo resets the encoder to its configured bitrate, so a
-                    // stream started while the device is already hot must be scaled
-                    // straight away rather than waiting for the next thermal callback.
-                    reapplyAdaptiveQualityAfterStart()
-                } else {
-                    android.util.Log.w("CctvServerService", "Codec $selectedCodec preparation failed, falling back to H264")
-                    rtspServerCamera.setVideoCodec(VideoCodec.H264)
-                    // Recompute for H.264: the requested codec may have been given a
-                    // lower bitrate for its better efficiency, and carrying that number
-                    // over would leave the fallback stream visibly starved.
-                    val fallbackKbps = EncoderProfile.resolveBitrateKbps(
-                        width = videoWidth,
-                        height = videoHeight,
-                        fps = videoFps,
-                        codec = "H264",
-                        manualKbps = bitrateKbps.takeIf { it != AppPreferences.BITRATE_AUTO }
-                    )
-                    if (rtspServerCamera.prepareVideo(
-                            videoWidth, videoHeight, videoFps,
-                            EncoderProfile.kbpsToBps(fallbackKbps), keyframeIntervalSeconds, cameraRotation
-                        )
-                    ) {
-                         rtspServerCamera.startStream()
-                         streamWatchdog.onStreamStarted(android.os.SystemClock.elapsedRealtime())
-                         applyTimestampOverlay()
-                         // Record that THIS session fell back, but do NOT overwrite the
-                         // user's stored choice. prepareVideo can fail transiently -- a
-                         // quick stop/start was enough to drop a working H.265 stream --
-                         // and persisting H264 silently threw away a setting the device
-                         // is perfectly capable of honouring on the next attempt.
-                         activeCodec = "H264"
-                         activeBitrateKbps = fallbackKbps
-                         reapplyAdaptiveQualityAfterStart()
-                    } else {
-                         // Nothing is streaming, so stop reporting a bitrate as though
-                         // something were. /status feeds the dashboard's "currently N
-                         // kbit/s" line, and leaving the last successful value there
-                         // describes a stream that no longer exists.
-                         activeBitrateKbps = 0
-                         streamWatchdog.onError("Encoder prepareVideo failed", android.os.SystemClock.elapsedRealtime())
-                         android.util.Log.e("CctvServerService", "H264 fallback preparation also failed.")
-                    }
+                    started = tryPrepareWithLadder("H264", supportedSizes, requestedSize)
+                }
+
+                if (!started) {
+                    activeBitrateKbps = 0
+                    streamWatchdog.onError("Encoder prepareVideo failed", android.os.SystemClock.elapsedRealtime())
+                    android.util.Log.e("CctvServerService", "Encoder preparation failed for all codecs and sizes.")
                 }
             }
         } catch (e: Exception) {
             streamWatchdog.onError(e.message ?: e.javaClass.simpleName, android.os.SystemClock.elapsedRealtime())
             e.printStackTrace()
         }
+    }
+
+    /**
+     * Attempts to prepare and start the stream for [codecName] across the ordered
+     * [ResolutionLadder] candidates. Persists a newly discovered encoder ceiling when a
+     * larger size fails and a smaller size succeeds.
+     */
+    private fun tryPrepareWithLadder(
+        codecName: String,
+        supportedSizes: List<ResolutionLadder.Size>,
+        requestedSize: ResolutionLadder.Size?
+    ): Boolean {
+        val selectedCodec = when (codecName) {
+            "H265" -> VideoCodec.H265
+            "AV1" -> VideoCodec.AV1
+            else -> VideoCodec.H264
+        }
+        rtspServerCamera.setVideoCodec(selectedCodec)
+
+        val support = codecSupport[codecName] ?: CodecSupport.NONE
+        val effectiveImplementation = when {
+            support.supports(encoderImplementation) -> encoderImplementation
+            support.available -> {
+                android.util.Log.w(
+                    "CctvServerService",
+                    "No $encoderImplementation encoder for $codecName; using AUTO"
+                )
+                EncoderImplementation.AUTO
+            }
+            else -> encoderImplementation
+        }
+        val codecType = codecTypeFor(effectiveImplementation)
+        rtspServerCamera.forceCodecType(codecType, codecType)
+        activeEncoderImplementation = effectiveImplementation
+
+        val persistedCap = AppPreferences.getEncoderMaxResolution(this, codecName)
+        val reportedCap = CodecCapabilities.maxVideoSize(codecName)
+        val effectiveCap = when {
+            persistedCap != null && reportedCap != null ->
+                if (persistedCap.area <= reportedCap.area) persistedCap else reportedCap
+            else -> persistedCap ?: reportedCap
+        }
+
+        val candidates = ResolutionLadder.candidatesFor(
+            availableSizes = supportedSizes,
+            requested = requestedSize,
+            encoderCap = effectiveCap
+        )
+
+        var refusedHigherSize = false
+        for (candidate in candidates) {
+            val resolvedKbps = EncoderProfile.resolveBitrateKbps(
+                width = candidate.width,
+                height = candidate.height,
+                fps = videoFps,
+                codec = codecName,
+                manualKbps = bitrateKbps.takeIf { it != AppPreferences.BITRATE_AUTO }
+            )
+            val bitrate = EncoderProfile.kbpsToBps(resolvedKbps)
+            val ok = try {
+                rtspServerCamera.prepareVideo(
+                    candidate.width,
+                    candidate.height,
+                    videoFps,
+                    bitrate,
+                    keyframeIntervalSeconds,
+                    cameraRotation
+                )
+            } catch (e: Exception) {
+                android.util.Log.w(
+                    "CctvServerService",
+                    "prepareVideo threw for $codecName ${candidate.label()}",
+                    e
+                )
+                false
+            }
+            if (ok) {
+                activeWidth = candidate.width
+                activeHeight = candidate.height
+                activeCodec = codecName
+                activeBitrateKbps = resolvedKbps
+                if (refusedHigherSize) {
+                    AppPreferences.setEncoderMaxResolution(this, codecName, candidate)
+                    android.util.Log.i(
+                        "CctvServerService",
+                        "Discovered $codecName encoder resolution cap: ${candidate.label()}"
+                    )
+                }
+                rtspServerCamera.startStream()
+                streamWatchdog.onStreamStarted(android.os.SystemClock.elapsedRealtime())
+                applyTimestampOverlay()
+                reapplyAdaptiveQualityAfterStart()
+                return true
+            }
+            android.util.Log.w(
+                "CctvServerService",
+                "Encoder refused $codecName ${candidate.label()}; stepping down"
+            )
+            refusedHigherSize = true
+        }
+        return false
     }
 
     /**
@@ -1364,8 +1391,10 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
             filter.setText(buildTimestampString(), fontSize, Color.WHITE)
 
             // Scale must be set before position.
+            val overlayW = if (activeWidth > 0) activeWidth else videoWidth
+            val overlayH = if (activeHeight > 0) activeHeight else videoHeight
             val (streamW, streamH) =
-                TimestampOverlay.effectiveResolution(videoWidth, videoHeight, cameraRotation)
+                TimestampOverlay.effectiveResolution(overlayW, overlayH, cameraRotation)
             val geometry = TimestampOverlay.geometryFor(timestampPosition, timestampSize, streamW, streamH)
             filter.setScale(geometry.scaleX, geometry.scaleY)
             filter.setPosition(geometry.posX, geometry.posY)
@@ -1409,33 +1438,22 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         return parts.joinToString(" ")
     }
 
-    private fun getMaxCameraResolution(): Pair<Int, Int> {
-        try {
+    private fun getSupportedCameraSizes(): List<ResolutionLadder.Size> {
+        return try {
             val cameraManager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-
-            // Prefer the back camera rather than whichever id happens to be first --
-            // on many devices id 0 is not the sensor actually being streamed, so the
-            // "Max" resolution could be resolved from the wrong camera entirely.
             val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
                 cameraManager.getCameraCharacteristics(id)
                     .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            } ?: cameraManager.cameraIdList.firstOrNull() ?: return Pair(1920, 1080)
+            } ?: cameraManager.cameraIdList.firstOrNull() ?: return emptyList()
 
             val characteristics = cameraManager.getCameraCharacteristics(cameraId)
             val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            // Use SurfaceTexture sizes — these are video-encoder compatible
             val sizes = map?.getOutputSizes(android.graphics.SurfaceTexture::class.java)
-                ?: return Pair(1920, 1080)
-            // Cap at 4K (3840x2160) to avoid encoder failures
-            val maxPixels = 3840 * 2160
-            val validSizes = sizes.filter { it.width * it.height <= maxPixels }
-            val maxSize = (if (validSizes.isNotEmpty()) validSizes else sizes.toList())
-                .maxByOrNull { it.width * it.height } ?: return Pair(1920, 1080)
-            android.util.Log.d("CctvServerService", "Camera max video size: ${maxSize.width}x${maxSize.height}")
-            return Pair(maxSize.width, maxSize.height)
+                ?: return emptyList()
+            sizes.map { ResolutionLadder.Size(it.width, it.height) }
         } catch (e: Exception) {
-            android.util.Log.e("CctvServerService", "Failed to get max resolution", e)
-            return Pair(1920, 1080)
+            android.util.Log.e("CctvServerService", "Failed to enumerate camera sizes", e)
+            emptyList()
         }
     }
 
