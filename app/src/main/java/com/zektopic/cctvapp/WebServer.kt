@@ -73,6 +73,9 @@ class WebServer(
     private val getBatteryLevel: () -> Int,
     private val getWifiStrength: () -> Int,
     private val getWebAuthEnabled: () -> Boolean,
+    private val getPipelineState: () -> String = { "idle" },
+    private val getWatchdogRestarts: () -> Int = { 0 },
+    private val getLastPipelineError: () -> String = { "" },
     /**
      * Port to bind. Defaults to [PORT]; tests pass [EPHEMERAL_PORT] so they get a free
      * port from the OS instead of colliding with a [CctvServerService] already on 8080.
@@ -342,7 +345,10 @@ class WebServer(
                 "objectDetectorReady":${getObjectDetectorReady()},
                 "batteryLevel":${getBatteryLevel()},
                 "wifiStrength":${getWifiStrength()},
-                "webAuthEnabled":${getWebAuthEnabled()}
+                "webAuthEnabled":${getWebAuthEnabled()},
+                "pipelineState":"${escapeJson(getPipelineState())}",
+                "watchdogRestarts":${getWatchdogRestarts()},
+                "lastPipelineError":"${escapeJson(getLastPipelineError())}"
             }""".trimIndent()
             return newFixedLengthResponse(Response.Status.OK, "application/json", json)
         }
