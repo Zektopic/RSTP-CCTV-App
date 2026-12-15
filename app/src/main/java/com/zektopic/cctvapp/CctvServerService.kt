@@ -749,7 +749,7 @@ class CctvServerService : Service(), ConnectChecker, SurfaceHolder.Callback {
         onMain {
             if (::rtspServerCamera.isInitialized && rtspServerCamera.isStreaming) {
                 try {
-                    rtspServerCamera.requestKeyframe()
+                    rtspServerCamera.requestKeyFrame()
                     android.util.Log.d("CctvServerService", "On-demand IDR keyframe requested")
                 } catch (e: Exception) {
                     android.util.Log.w("CctvServerService", "Could not request keyframe", e)
