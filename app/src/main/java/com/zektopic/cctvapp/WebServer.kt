@@ -74,6 +74,8 @@ class WebServer(
     private val getWifiStrength: () -> Int,
     private val getWebAuthEnabled: () -> Boolean,
     private val onRequestKeyframe: () -> Boolean = { false },
+    private val getActiveResolution: () -> String = { "" },
+    private val getEncoderMaxResolution: () -> String = { "" },
     private val getPipelineState: () -> String = { "idle" },
     private val getWatchdogRestarts: () -> Int = { 0 },
     private val getLastPipelineError: () -> String = { "" },
@@ -319,6 +321,8 @@ class WebServer(
                 "codec":"${escapeJson(codec)}",
                 "activeCodec":"${escapeJson(getActiveCodec())}",
                 "resolution":"${escapeJson(resolution)}",
+                "activeResolution":"${escapeJson(getActiveResolution())}",
+                "encoderMaxResolution":"${escapeJson(getEncoderMaxResolution())}",
                 "cameraRotation":${getCameraRotation()},
                 "flipHorizontal":${getFlipHorizontal()},
                 "flipVertical":${getFlipVertical()},
@@ -1215,12 +1219,26 @@ class WebServer(
                         btnStreamText.textContent = 'Start';
                     }
                     
-                    chipCodec.textContent = data.codec;
-                    chipRes.textContent = data.resolution;
+                    chipCodec.textContent = data.activeCodec || data.codec;
+                    chipRes.textContent = data.activeResolution || data.resolution;
                     
                     // Sync dropdowns
                     document.getElementById('codecSelect').value = data.codec;
-                    document.getElementById('resSelect').value = data.resolution;
+                    const resSelect = document.getElementById('resSelect');
+                    resSelect.value = data.resolution;
+                    if (data.encoderMaxResolution) {
+                        const [capW, capH] = data.encoderMaxResolution.split('x').map(Number);
+                        for (const opt of resSelect.options) {
+                            if (!opt.dataset.baseLabel) opt.dataset.baseLabel = opt.textContent;
+                            if (opt.value === '0x0') {
+                                opt.textContent = opt.dataset.baseLabel + ' (up to ' + data.encoderMaxResolution + ')';
+                            } else {
+                                const [ow, oh] = opt.value.split('x').map(Number);
+                                const over = capW > 0 && capH > 0 && (ow > capW || oh > capH);
+                                opt.textContent = over ? opt.dataset.baseLabel + ' (above encoder cap)' : opt.dataset.baseLabel;
+                            }
+                        }
+                    }
                     document.getElementById('rotationSelect').value = data.cameraRotation;
                     document.getElementById('toggleFlipHorizontal').checked = data.flipHorizontal;
                     document.getElementById('toggleFlipVertical').checked = data.flipVertical;

@@ -517,10 +517,46 @@ object AppPreferences {
      * Deliberately leaves [KEY_ADVANCED_UNLOCKED] alone: a user who resets a bad encoder
      * setting almost certainly still wants the section they reset it from.
      */
+    // --- Discovered encoder resolution ceilings ---
+    private const val KEY_ENCODER_MAX_W_PREFIX = "encoder_max_w_"
+    private const val KEY_ENCODER_MAX_H_PREFIX = "encoder_max_h_"
+
+    /**
+     * Previously discovered maximum encoder size for [codec], or `null` if unknown.
+     * Persisted when a larger resolution fails `prepareVideo` and a smaller one succeeds,
+     * so future starts skip known-unsupported sizes immediately.
+     */
+    fun getEncoderMaxResolution(context: Context, codec: String): ResolutionLadder.Size? {
+        val key = codec.uppercase()
+        val p = prefs(context)
+        val w = p.getInt(KEY_ENCODER_MAX_W_PREFIX + key, 0)
+        val h = p.getInt(KEY_ENCODER_MAX_H_PREFIX + key, 0)
+        return if (w > 0 && h > 0) ResolutionLadder.Size(w, h) else null
+    }
+
+    fun setEncoderMaxResolution(context: Context, codec: String, size: ResolutionLadder.Size) {
+        if (size.width <= 0 || size.height <= 0) return
+        val key = codec.uppercase()
+        prefs(context).edit()
+            .putInt(KEY_ENCODER_MAX_W_PREFIX + key, size.width)
+            .putInt(KEY_ENCODER_MAX_H_PREFIX + key, size.height)
+            .apply()
+    }
+
+    fun clearEncoderMaxResolutions(context: Context) {
+        val editor = prefs(context).edit()
+        for (codec in CodecCapabilities.CODECS) {
+            editor.remove(KEY_ENCODER_MAX_W_PREFIX + codec)
+            editor.remove(KEY_ENCODER_MAX_H_PREFIX + codec)
+        }
+        editor.apply()
+    }
+
     fun resetAdvancedSettings(context: Context) {
         val editor = prefs(context).edit()
         ADVANCED_KEYS.forEach { editor.remove(it) }
         editor.apply()
+        clearEncoderMaxResolutions(context)
     }
 
     /**
